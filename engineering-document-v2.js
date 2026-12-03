@@ -193,6 +193,15 @@
           return [code,count('pmCode'),count('externalCode')];
         }).concat([['รวม',latestCount,latestCount]])));
         html += section('Pending ตามผู้รับผิดชอบ',table(['ผู้รับผิดชอบ','Pending','เกินกำหนด'],group(pending,'person').map(name=>[name,pending.filter(row=>row.person===name).length,m.overduePending.filter(row=>row.person===name).length])));
+        html += section('รายการเอกสาร Pending แยกตามผู้รับผิดชอบ',
+          group(pending,'person').map(name=>{
+            const rows = pending.filter(row=>row.person===name);
+            return `<h4 style="margin:16px 0 8px;">${esc(name)} (${rows.length} รายการ)</h4>` +
+              table(['Doc No','ชื่อเอกสาร','สถานะ','Issued to Backspace','Internal Due Date','Internal Approved','External Due Date','External Approved','เกินกำหนด'],rows.map(row=>[
+                row.doc,row.name,row.status,row.issue,row.due,row.approved,row.externalDue,row.externalApproved,
+                m.overduePending.includes(row) ? 'เกินกำหนด' : '-'
+              ]));
+          }).join('') || '<div class="dash-empty">ไม่พบรายการ Pending</div>');
         html += section('ตามผู้จัดทำ (Doc Creator)',table(['ผู้จัดทำ','เอกสาร','ยังไม่เคย Issue','Actual Progress'],group(p,'creator').map(name=>{const rows=p.filter(row=>row.creator===name);return [name,rows.length,rows.filter(notIssued).length,pct(average(rows,'actual'))];})));
         html += section('รายการเอกสารที่ยังไม่เคย Issue to Backspace',table(['Doc No','ชื่อเอกสาร','แผนก','ผู้จัดทำ','Plan Issue','For Review','For Con','Plan Progress','Actual Progress'],unissued.map(row=>[row.doc,row.name,row.discipline,row.creator,row.planIssue,row.reviewStatus,row.conStatus,pct(row.plan || 0),pct(row.actual || 0)])));
         html += section('เอกสารที่ PM อนุมัติแล้ว (A1/A2) พร้อม Revision ล่าสุด',table(['Doc No','ชื่อเอกสาร','Revision','PM Status','PM Approved Date','External Status','External Approved Date','Document Status'],m.approved.map(row=>[row.doc,row.name,row.revision,row.pmCode,row.pmDate,row.externalCode,row.externalDate,row.status])));

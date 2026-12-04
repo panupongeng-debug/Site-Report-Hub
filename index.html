@@ -1585,6 +1585,31 @@
   let briefSavedIdx = 0; // จำสไลด์ปัจจุบันไว้ตอนเปลี่ยนวันที่/รีเฟรช Daily Meeting
   function destroyChart(key){ if(chartInstances[key]){ chartInstances[key].destroy(); delete chartInstances[key]; } }
   function sumPersonnel(arr){ return (Array.isArray(arr)?arr:[]).reduce((s,p)=> s + (parseInt(p.count,10)||0), 0); }
+  const SITE_INDIRECT_POSITIONS = new Set([
+    'project director', 'project manager', 'site manager', 'civil engineer', 'qc',
+    'foremam', 'foreman', 'survey', 'safety', 'dcc', 'admin', 'store', 'draftsman'
+  ]);
+  function splitSitePersonnel(arr){
+    const indirect = sumPersonnel((Array.isArray(arr) ? arr : []).filter(p =>
+      SITE_INDIRECT_POSITIONS.has(String(p.position || '').trim().replace(/\s+/g, ' ').toLowerCase())));
+    return { direct:sumPersonnel(arr) - indirect, indirect };
+  }
+  function manpowerTrendDatasets(repco, direct, indirect, workshop, modular, total){
+    return [
+      { label:'REPCO', data:repco, backgroundColor:'#2563EB', stack:'manpower' },
+      { label:'State - Site Direct labor', data:direct, backgroundColor:'#F97316', stack:'manpower' },
+      { label:'State - Site Indirect labor', data:indirect, backgroundColor:'#EAB308', stack:'manpower' },
+      { label:'State - Workshop', data:workshop, backgroundColor:'#86EFAC', stack:'manpower' },
+      { label:'State - Workshop Modular', data:modular, backgroundColor:'#8B5CF6', stack:'manpower' },
+      { label:'รวมทั้งหมด (Total)', type:'line', data:total, borderColor:'#DC2626', backgroundColor:'#DC2626', borderWidth:2.5, pointRadius:3, pointBackgroundColor:'#DC2626', tension:.25, fill:false, order:-1, stack:'total-line' },
+    ];
+  }
+  const MANPOWER_TREND_DATALABELS = {
+    display:ctx => ctx.dataset.type !== 'line' && Number(ctx.dataset.data[ctx.dataIndex]) > 0,
+    color:ctx => ['State - Site Direct labor','State - Site Indirect labor','State - Workshop'].includes(ctx.dataset.label) ? '#1E2A3E' : '#fff',
+    font:{ weight:'700', size:10 },
+    formatter:value => value,
+  };
   const CHART_COLORS = ['#0EA394','#2563EB','#F0A93B','#DC2626','#8B5CF6','#EC4899','#059669','#F97316'];
 
   function monthStartIso(monthValue){ return monthValue + '-01'; }
@@ -3411,138 +3436,164 @@
       id:'dash_daily', label:'Dashboard Daily', icon:'📊', table:'daily_reports',
       async render(container){
         container.innerHTML = '<div class="dash-empty">กำลังโหลดข้อมูล...</div>';
-        let data;
+        let allRows;
         try{
-          const res = await fetch(SUPABASE_URL + '/rest/v1/daily_reports?select=*&order=report_date.asc', { headers: HEADERS });
-          if(!res.ok) throw new Error('fetch failed: ' + res.status);
-          data = await res.json();
+          allRows = await fetchAllRows(SUPABASE_URL + '/rest/v1/daily_reports?select=*&order=report_date.asc');
         }catch(e){ container.innerHTML = '<div class="dash-empty">โหลดข้อมูลไม่สำเร็จ: ' + escapeHtml(e.message) + '</div>'; return; }
 
-        if(!data.length){ container.innerHTML = '<div class="dash-empty">ยังไม่มีข้อมูล Daily Report</div>'; return; }
-
-        const total = data.length;
-        const manpowerPerRow = data.map(r => sumPersonnel(r.repco_personnel) + sumPersonnel(r.state_personnel_site) + sumPersonnel(r.state_personnel_workshop) + sumPersonnel(r.state_personnel_workshop_modular));
-        const equipmentPerRow = data.map(r => sumPersonnel(r.equipment));
-
-        // เครื่องจักรแยกตามประเภทรถ (ตาม position ที่กรอกในแต่ละวัน) — สีไม่ซ้ำแม้มีหลายประเภท
-        function colorForIndex(i){
-          if(i < CHART_COLORS.length) return CHART_COLORS[i];
-          const hue = (i * 47) % 360;
-          return `hsl(${hue}, 65%, 55%)`;
-        }
-        const equipTypeSet = new Set();
-        data.forEach(r=>{
-          (Array.isArray(r.equipment) ? r.equipment : []).forEach(it=>{
-            const name = (it.position || '').trim() || 'ไม่ระบุ';
-            equipTypeSet.add(name);
-          });
-        });
-        const equipTypes = Array.from(equipTypeSet);
-        const equipByTypePerDay = data.map(r=>{
-          const m = {};
-          (Array.isArray(r.equipment) ? r.equipment : []).forEach(it=>{
-            const name = (it.position || '').trim() || 'ไม่ระบุ';
-            m[name] = (m[name]||0) + (parseInt(it.count,10)||0);
-          });
-          return m;
-        });
-        const avgManpower = (manpowerPerRow.reduce((a,b)=>a+b,0) / total).toFixed(1);
-        const avgEquipment = (equipmentPerRow.reduce((a,b)=>a+b,0) / total).toFixed(1);
-        const dates = data.map(r=>r.report_date).filter(Boolean).sort();
-        const dateRangeText = dates.length ? (dates[0] + ' → ' + dates[dates.length-1]) : 'insufficient data';
-
-        // สภาพอากาศ — นับรวมทั้ง 4 ช่วงเวลาของทุกวัน (ก่อนนี้นับแค่ 1 ค่าต่อวัน)
-        const weatherCount = {};
-        data.forEach(r=>{
-          WEATHER_PERIODS.forEach(p=>{
-            const w = r[p.key] || 'ไม่ระบุ';
-            weatherCount[w] = (weatherCount[w]||0)+1;
-          });
-        });
-
-        // นาฬิกาอากาศ — เลือกดูวันไหนก็ได้ default = รายงานล่าสุดที่มีข้อมูล
-        const weatherDates = data.map(r=>r.report_date).filter(Boolean).sort();
-        const weatherDefaultDate = weatherDates.length ? weatherDates[weatherDates.length-1] : null;
-        function weatherClockData(reportDate){
-          const row = data.find(r => r.report_date === reportDate) || {};
-          return WEATHER_CLOCK_ORDER.map(p => ({ period: p.label, weather: row[p.key] || 'ไม่ระบุ' }));
-        }
-
-        const labels = data.map(r=>r.report_date || '-');
-        const repcoSeries = data.map(r=>sumPersonnel(r.repco_personnel));
-        const siteSeries = data.map(r=>sumPersonnel(r.state_personnel_site));
-        const workshopSeries = data.map(r=>sumPersonnel(r.state_personnel_workshop));
-        const workshopModularSeries = data.map(r=>sumPersonnel(r.state_personnel_workshop_modular));
-
         container.innerHTML = `
-          <div class="dash-note">คำนวณจากรายงานประจำวันทั้งหมด ${total} รายการ ช่วง ${escapeHtml(dateRangeText)}</div>
-          <div class="dash-kpi-row">
-            <div class="dash-kpi"><div class="v">${total}</div><div class="l">Total Reports</div></div>
-            <div class="dash-kpi"><div class="v">${avgManpower}</div><div class="l">Avg. Manpower / Day</div><div class="f">avg(REPCO+Site+Workshop+Modular)</div></div>
-            <div class="dash-kpi"><div class="v">${avgEquipment}</div><div class="l">Avg. Equipment / Day</div><div class="f">avg(sum of equipment qty)</div></div>
-            <div class="dash-kpi"><div class="v" style="font-size:14px;">${escapeHtml(dateRangeText)}</div><div class="l">Date Range</div></div>
-          </div>
-          <div class="dash-section"><h3>แนวโน้มกำลังคน (Manpower Trend) — แยกประเภท และคนทำงานรวมทั้งหมดต่อวัน</h3><div class="chart-wrap"><canvas id="chartDailyManpower"></canvas></div></div>
-          <div class="dash-section"><h3>จำนวนเครื่องจักรต่อวัน</h3><div class="chart-wrap"><canvas id="chartDailyEquip"></canvas></div></div>
-          <div class="dash-section"><h3>เครื่องจักรแยกตามประเภทรถ</h3><div class="chart-wrap" id="equipTypesChartWrap"><canvas id="chartDailyEquipTypes"></canvas></div></div>
-          <div class="dash-section"><h3>สภาพอากาศ (สรุปทั้งหมด — นับรวม 4 ช่วงเวลา/วัน)</h3><div class="chart-wrap"><canvas id="chartDailyWeather"></canvas></div></div>
-          <div class="dash-section">
-            <div class="dash-weekpicker-row" style="margin-bottom:12px;">
-              <label for="weatherClockDatePicker">🕐 นาฬิกาอากาศ — เลือกวันที่ต้องการดู</label>
-              <select id="weatherClockDatePicker" class="kpi-input">
-                ${weatherDates.slice().reverse().map(d=>`<option value="${d}" ${d===weatherDefaultDate?'selected':''}>${d}</option>`).join('')}
-              </select>
-            </div>
-            <h3 style="margin-bottom:6px;">สภาพอากาศรายวัน แบ่งตามช่วงเวลา (คล้ายนาฬิกา)</h3>
-            <div class="chart-wrap" style="max-width:340px;margin:0 auto;"><canvas id="chartWeatherClock"></canvas></div>
-            <div class="dash-note" id="weatherClockLegend" style="margin-top:12px;"></div>
-          </div>
-        `;
+          <form id="dailyDashboardRange" class="dash-weekpicker-row" style="margin-bottom:14px;">
+            <label for="dailyDashboardStart">วันที่เริ่มต้น</label>
+            <input id="dailyDashboardStart" type="date">
+            <label for="dailyDashboardEnd">วันที่สิ้นสุด</label>
+            <input id="dailyDashboardEnd" type="date">
+            <button type="submit" class="btn btn-primary">แสดงข้อมูล</button>
+            <button type="button" class="btn btn-ghost" id="dailyDashboardReset">แสดงทั้งหมด</button>
+          </form>
+          <div id="dailyDashboardContent"></div>`;
+        const rangeForm = container.querySelector('#dailyDashboardRange');
+        const startInput = container.querySelector('#dailyDashboardStart');
+        const endInput = container.querySelector('#dailyDashboardEnd');
+        const content = container.querySelector('#dailyDashboardContent');
 
-        destroyChart('dm'); destroyChart('de'); destroyChart('det'); destroyChart('dw'); destroyChart('wc');
-        chartInstances.dm = new Chart($('#chartDailyManpower'), {
-          type:'bar',
-          data:{ labels, datasets:[
-            { label:'REPCO', data:repcoSeries, backgroundColor:'#0EA394', stack:'manpower' },
-            { label:'State - Site', data:siteSeries, backgroundColor:'#2563EB', stack:'manpower' },
-            { label:'State - Workshop', data:workshopSeries, backgroundColor:'#F0A93B', stack:'manpower' },
-            { label:'State - Workshop Modular', data:workshopModularSeries, backgroundColor:'#8B5CF6', stack:'manpower' },
-            { label:'รวมทั้งหมด (Total)', type:'line', data:manpowerPerRow, borderColor:'#DC2626', backgroundColor:'#DC2626', borderWidth:2.5, pointRadius:3, pointBackgroundColor:'#DC2626', tension:.25, fill:false, order:-1, stack:'total-line' },
-          ]},
-          options:{ responsive:true, maintainAspectRatio:false, scales:{ x:{ stacked:true }, y:{ stacked:true, ticks:{ precision:0 } } } }
-        });
-        chartInstances.de = new Chart($('#chartDailyEquip'), { type:'line', data:{ labels, datasets:[{ label:'Equipment qty', data:equipmentPerRow, borderColor:'#F0A93B', backgroundColor:'rgba(240,169,59,.15)', fill:true, tension:.25 }] }, options:{ responsive:true, maintainAspectRatio:false } });
-        $('#equipTypesChartWrap').style.height = Math.max(240, 220 + Math.ceil(equipTypes.length/4)*22) + 'px';
-        chartInstances.det = new Chart($('#chartDailyEquipTypes'), {
-          type:'bar',
-          data:{ labels, datasets: equipTypes.map((t,i) => ({ label:t, data: equipByTypePerDay.map(m=>m[t]||0), backgroundColor: colorForIndex(i) })) },
-          options:{ responsive:true, maintainAspectRatio:false, scales:{ x:{ stacked:true }, y:{ stacked:true, ticks:{ precision:0 } } } }
-        });
-        const wLabels = Object.keys(weatherCount);
-        chartInstances.dw = new Chart($('#chartDailyWeather'), { type:'doughnut', data:{ labels:wLabels, datasets:[{ data:wLabels.map(k=>weatherCount[k]), backgroundColor:wLabels.map(weatherColor) }] }, options:{ responsive:true, maintainAspectRatio:false } });
+        function renderDailyDashboard(start, end){
+          const data = allRows.filter(row => (!start && !end) || (row.report_date && (!start || row.report_date >= start) && (!end || row.report_date <= end)));
+          destroyChart('dm'); destroyChart('de'); destroyChart('det'); destroyChart('dw'); destroyChart('wc');
+          if(!data.length){
+            content.innerHTML = `<div class="dash-empty">${allRows.length ? 'ไม่พบ Daily Report ในช่วงวันที่ที่เลือก' : 'ยังไม่มีข้อมูล Daily Report'}</div>`;
+            return;
+          }
+          const total = data.length;
+          const manpowerPerRow = data.map(r => sumPersonnel(r.repco_personnel) + sumPersonnel(r.state_personnel_site) + sumPersonnel(r.state_personnel_workshop) + sumPersonnel(r.state_personnel_workshop_modular));
+          const equipmentPerRow = data.map(r => sumPersonnel(r.equipment));
 
-        function renderWeatherClock(reportDate){
-          const slices = weatherClockData(reportDate);
-          destroyChart('wc');
-          chartInstances.wc = new Chart($('#chartWeatherClock'), {
-            type:'pie',
-            data:{ labels: slices.map(s=>s.period), datasets:[{ data:[1,1,1,1], backgroundColor: slices.map(s=>weatherColor(s.weather)), borderColor:'#fff', borderWidth:2 }] },
-            options:{
-              responsive:true, maintainAspectRatio:true,
-              plugins:{
-                legend:{ display:false },
-                tooltip:{ callbacks:{ label:(ctx)=> slices[ctx.dataIndex].period + ': ' + slices[ctx.dataIndex].weather } },
-                datalabels:{ color:'#1F2937', font:{ weight:'700', size:10 }, formatter:(v,ctx)=> slices[ctx.dataIndex].period }
-              }
-            },
-            plugins: (typeof ChartDataLabels !== 'undefined') ? [ChartDataLabels] : []
+          // เครื่องจักรแยกตามประเภทรถ (ตาม position ที่กรอกในแต่ละวัน) — สีไม่ซ้ำแม้มีหลายประเภท
+          function colorForIndex(i){
+            if(i < CHART_COLORS.length) return CHART_COLORS[i];
+            const hue = (i * 47) % 360;
+            return `hsl(${hue}, 65%, 55%)`;
+          }
+          const equipTypeSet = new Set();
+          data.forEach(r=>{
+            (Array.isArray(r.equipment) ? r.equipment : []).forEach(it=>{
+              const name = (it.position || '').trim() || 'ไม่ระบุ';
+              equipTypeSet.add(name);
+            });
           });
-          $('#weatherClockLegend').innerHTML = slices.map(s=>`<span style="display:inline-flex;align-items:center;gap:5px;margin-right:14px;"><span style="width:10px;height:10px;border-radius:50%;background:${weatherColor(s.weather)};display:inline-block;"></span>${escapeHtml(s.period)}: ${escapeHtml(s.weather)}</span>`).join('');
+          const equipTypes = Array.from(equipTypeSet);
+          const equipByTypePerDay = data.map(r=>{
+            const m = {};
+            (Array.isArray(r.equipment) ? r.equipment : []).forEach(it=>{
+              const name = (it.position || '').trim() || 'ไม่ระบุ';
+              m[name] = (m[name]||0) + (parseInt(it.count,10)||0);
+            });
+            return m;
+          });
+          const avgManpower = (manpowerPerRow.reduce((a,b)=>a+b,0) / total).toFixed(1);
+          const avgEquipment = (equipmentPerRow.reduce((a,b)=>a+b,0) / total).toFixed(1);
+          const dates = data.map(r=>r.report_date).filter(Boolean).sort();
+          const dateRangeText = dates.length ? (dates[0] + ' → ' + dates[dates.length-1]) : 'insufficient data';
+
+          // สภาพอากาศ — นับรวมทั้ง 4 ช่วงเวลาของทุกวัน (ก่อนนี้นับแค่ 1 ค่าต่อวัน)
+          const weatherCount = {};
+          data.forEach(r=>{
+            WEATHER_PERIODS.forEach(p=>{
+              const w = r[p.key] || 'ไม่ระบุ';
+              weatherCount[w] = (weatherCount[w]||0)+1;
+            });
+          });
+
+          // นาฬิกาอากาศ — เลือกดูวันไหนก็ได้ default = รายงานล่าสุดที่มีข้อมูล
+          const weatherDates = data.map(r=>r.report_date).filter(Boolean).sort();
+          const weatherDefaultDate = weatherDates.length ? weatherDates[weatherDates.length-1] : null;
+          function weatherClockData(reportDate){
+            const row = data.find(r => r.report_date === reportDate) || {};
+            return WEATHER_CLOCK_ORDER.map(p => ({ period: p.label, weather: row[p.key] || 'ไม่ระบุ' }));
+          }
+
+          const labels = data.map(r=>r.report_date || '-');
+          const repcoSeries = data.map(r=>sumPersonnel(r.repco_personnel));
+          const siteBreakdown = data.map(r=>splitSitePersonnel(r.state_personnel_site));
+          const siteDirectSeries = siteBreakdown.map(site=>site.direct);
+          const siteIndirectSeries = siteBreakdown.map(site=>site.indirect);
+          const workshopSeries = data.map(r=>sumPersonnel(r.state_personnel_workshop));
+          const workshopModularSeries = data.map(r=>sumPersonnel(r.state_personnel_workshop_modular));
+
+          content.innerHTML = `
+            <div class="dash-note">คำนวณจากรายงานประจำวันทั้งหมด ${total} รายการ ช่วง ${escapeHtml(dateRangeText)}</div>
+            <div class="dash-kpi-row">
+              <div class="dash-kpi"><div class="v">${total}</div><div class="l">Total Reports</div></div>
+              <div class="dash-kpi"><div class="v">${avgManpower}</div><div class="l">Avg. Manpower / Day</div><div class="f">avg(REPCO+Site+Workshop+Modular)</div></div>
+              <div class="dash-kpi"><div class="v">${avgEquipment}</div><div class="l">Avg. Equipment / Day</div><div class="f">avg(sum of equipment qty)</div></div>
+              <div class="dash-kpi"><div class="v" style="font-size:14px;">${escapeHtml(dateRangeText)}</div><div class="l">Date Range</div></div>
+            </div>
+            <div class="dash-section"><h3>แนวโน้มกำลังคน (Manpower Trend) — แยกประเภท และคนทำงานรวมทั้งหมดต่อวัน</h3><div class="chart-wrap"><canvas id="chartDailyManpower"></canvas></div></div>
+            <div class="dash-section"><h3>จำนวนเครื่องจักรต่อวัน</h3><div class="chart-wrap"><canvas id="chartDailyEquip"></canvas></div></div>
+            <div class="dash-section"><h3>เครื่องจักรแยกตามประเภทรถ</h3><div class="chart-wrap" id="equipTypesChartWrap"><canvas id="chartDailyEquipTypes"></canvas></div></div>
+            <div class="dash-section"><h3>สภาพอากาศ (สรุปทั้งหมด — นับรวม 4 ช่วงเวลา/วัน)</h3><div class="chart-wrap"><canvas id="chartDailyWeather"></canvas></div></div>
+            <div class="dash-section">
+              <div class="dash-weekpicker-row" style="margin-bottom:12px;">
+                <label for="weatherClockDatePicker">🕐 นาฬิกาอากาศ — เลือกวันที่ต้องการดู</label>
+                <select id="weatherClockDatePicker" class="kpi-input">
+                  ${weatherDates.slice().reverse().map(d=>`<option value="${d}" ${d===weatherDefaultDate?'selected':''}>${d}</option>`).join('')}
+                </select>
+              </div>
+              <h3 style="margin-bottom:6px;">สภาพอากาศรายวัน แบ่งตามช่วงเวลา (คล้ายนาฬิกา)</h3>
+              <div class="chart-wrap" style="max-width:340px;margin:0 auto;"><canvas id="chartWeatherClock"></canvas></div>
+              <div class="dash-note" id="weatherClockLegend" style="margin-top:12px;"></div>
+            </div>
+          `;
+
+          chartInstances.dm = new Chart($('#chartDailyManpower'), {
+            type:'bar',
+            data:{ labels, datasets:manpowerTrendDatasets(repcoSeries,siteDirectSeries,siteIndirectSeries,workshopSeries,workshopModularSeries,manpowerPerRow) },
+            options:{ responsive:true, maintainAspectRatio:false, plugins:{ datalabels:MANPOWER_TREND_DATALABELS }, scales:{ x:{ stacked:true }, y:{ stacked:true, ticks:{ precision:0 } } } },
+            plugins:(typeof ChartDataLabels !== 'undefined') ? [ChartDataLabels] : []
+          });
+          chartInstances.de = new Chart($('#chartDailyEquip'), { type:'line', data:{ labels, datasets:[{ label:'Equipment qty', data:equipmentPerRow, borderColor:'#F0A93B', backgroundColor:'rgba(240,169,59,.15)', fill:true, tension:.25 }] }, options:{ responsive:true, maintainAspectRatio:false } });
+          $('#equipTypesChartWrap').style.height = Math.max(240, 220 + Math.ceil(equipTypes.length/4)*22) + 'px';
+          chartInstances.det = new Chart($('#chartDailyEquipTypes'), {
+            type:'bar',
+            data:{ labels, datasets: equipTypes.map((t,i) => ({ label:t, data: equipByTypePerDay.map(m=>m[t]||0), backgroundColor: colorForIndex(i) })) },
+            options:{ responsive:true, maintainAspectRatio:false, scales:{ x:{ stacked:true }, y:{ stacked:true, ticks:{ precision:0 } } } }
+          });
+          const wLabels = Object.keys(weatherCount);
+          chartInstances.dw = new Chart($('#chartDailyWeather'), { type:'doughnut', data:{ labels:wLabels, datasets:[{ data:wLabels.map(k=>weatherCount[k]), backgroundColor:wLabels.map(weatherColor) }] }, options:{ responsive:true, maintainAspectRatio:false } });
+
+          function renderWeatherClock(reportDate){
+            const slices = weatherClockData(reportDate);
+            destroyChart('wc');
+            chartInstances.wc = new Chart($('#chartWeatherClock'), {
+              type:'pie',
+              data:{ labels: slices.map(s=>s.period), datasets:[{ data:[1,1,1,1], backgroundColor: slices.map(s=>weatherColor(s.weather)), borderColor:'#fff', borderWidth:2 }] },
+              options:{
+                responsive:true, maintainAspectRatio:true,
+                plugins:{
+                  legend:{ display:false },
+                  tooltip:{ callbacks:{ label:(ctx)=> slices[ctx.dataIndex].period + ': ' + slices[ctx.dataIndex].weather } },
+                  datalabels:{ color:'#1F2937', font:{ weight:'700', size:10 }, formatter:(v,ctx)=> slices[ctx.dataIndex].period }
+                }
+              },
+              plugins: (typeof ChartDataLabels !== 'undefined') ? [ChartDataLabels] : []
+            });
+            $('#weatherClockLegend').innerHTML = slices.map(s=>`<span style="display:inline-flex;align-items:center;gap:5px;margin-right:14px;"><span style="width:10px;height:10px;border-radius:50%;background:${weatherColor(s.weather)};display:inline-block;"></span>${escapeHtml(s.period)}: ${escapeHtml(s.weather)}</span>`).join('');
+          }
+          if(weatherDefaultDate){
+            renderWeatherClock(weatherDefaultDate);
+            $('#weatherClockDatePicker').addEventListener('change', (e)=> renderWeatherClock(e.target.value));
+          }
         }
-        if(weatherDefaultDate){
-          renderWeatherClock(weatherDefaultDate);
-          $('#weatherClockDatePicker').addEventListener('change', (e)=> renderWeatherClock(e.target.value));
-        }
+        rangeForm.addEventListener('submit', event=>{
+          event.preventDefault();
+          const start = startInput.value, end = endInput.value;
+          if(start && end && start > end){ showToast('วันเริ่มต้นต้องไม่อยู่หลังวันสิ้นสุด', true); return; }
+          renderDailyDashboard(start, end);
+        });
+        container.querySelector('#dailyDashboardReset').addEventListener('click', ()=>{
+          startInput.value = ''; endInput.value = '';
+          renderDailyDashboard('', '');
+        });
+        renderDailyDashboard('', '');
       }
     },
     {
@@ -4612,10 +4663,12 @@
           .sort((a,b) => a.report_date < b.report_date ? -1 : a.report_date > b.report_date ? 1 : 0);
         const briefTrendLabels = briefManpowerTrendRows.map(r => r.report_date);
         const briefTrendRepco = briefManpowerTrendRows.map(r => sumPersonnel(r.repco_personnel));
-        const briefTrendSite = briefManpowerTrendRows.map(r => sumPersonnel(r.state_personnel_site));
+        const briefTrendSiteBreakdown = briefManpowerTrendRows.map(r => splitSitePersonnel(r.state_personnel_site));
+        const briefTrendSiteIndirect = briefTrendSiteBreakdown.map(site => site.indirect);
+        const briefTrendSiteDirect = briefTrendSiteBreakdown.map(site => site.direct);
         const briefTrendWorkshop = briefManpowerTrendRows.map(r => sumPersonnel(r.state_personnel_workshop));
         const briefTrendWorkshopModular = briefManpowerTrendRows.map(r => sumPersonnel(r.state_personnel_workshop_modular));
-        const briefTrendTotal = briefTrendRepco.map((v,i) => v + briefTrendSite[i] + briefTrendWorkshop[i] + briefTrendWorkshopModular[i]);
+        const briefTrendTotal = briefTrendRepco.map((v,i) => v + briefTrendSiteDirect[i] + briefTrendSiteIndirect[i] + briefTrendWorkshop[i] + briefTrendWorkshopModular[i]);
 
         const slideCover = {
           title:'Cover',
@@ -4638,12 +4691,13 @@
             ${briefManpowerTrendRows.length ? `
             <div style="overflow-x:auto;margin-top:12px;">
               <table class="kpi-table" style="min-width:560px;">
-                <thead><tr><th>วันที่</th><th>REPCO</th><th>State - Site</th><th>State - Workshop</th><th>State - Workshop Modular</th><th>รวมทั้งหมด</th></tr></thead>
+                <thead><tr><th>วันที่</th><th>REPCO</th><th>State - Site Direct labor</th><th>State - Site Indirect labor</th><th>State - Workshop</th><th>State - Workshop Modular</th><th>รวมทั้งหมด</th></tr></thead>
                 <tbody>
                   ${briefTrendLabels.map((d,i)=>({d,i})).slice().reverse().map(({d,i})=>`<tr>
                     <td>${escapeHtml(d)}</td>
                     <td>${briefTrendRepco[i]}</td>
-                    <td>${briefTrendSite[i]}</td>
+                    <td>${briefTrendSiteDirect[i]}</td>
+                    <td>${briefTrendSiteIndirect[i]}</td>
                     <td>${briefTrendWorkshop[i]}</td>
                     <td>${briefTrendWorkshopModular[i]}</td>
                     <td><b>${briefTrendTotal[i]}</b></td>
@@ -4662,23 +4716,12 @@
             if(mpTrendCanvas && briefManpowerTrendRows.length){
               chartInstances.briefMpTrend = new Chart(mpTrendCanvas, {
                 type:'bar',
-                data:{ labels: briefTrendLabels, datasets:[
-                  { label:'REPCO', data:briefTrendRepco, backgroundColor:'#0EA394', stack:'manpower' },
-                  { label:'State - Site', data:briefTrendSite, backgroundColor:'#2563EB', stack:'manpower' },
-                  { label:'State - Workshop', data:briefTrendWorkshop, backgroundColor:'#F0A93B', stack:'manpower' },
-                  { label:'State - Workshop Modular', data:briefTrendWorkshopModular, backgroundColor:'#8B5CF6', stack:'manpower' },
-                  { label:'รวมทั้งหมด (Total)', type:'line', data:briefTrendTotal, borderColor:'#DC2626', backgroundColor:'#DC2626', borderWidth:2.5, pointRadius:3, pointBackgroundColor:'#DC2626', tension:.25, fill:false, order:-1, stack:'total-line' },
-                ]},
+                data:{ labels:briefTrendLabels, datasets:manpowerTrendDatasets(briefTrendRepco,briefTrendSiteDirect,briefTrendSiteIndirect,briefTrendWorkshop,briefTrendWorkshopModular,briefTrendTotal) },
                 options:{
                   responsive:true,
                   maintainAspectRatio:false,
                   plugins:{
-                    datalabels:{
-                      display:ctx => ctx.dataset.type !== 'line' && Number(ctx.dataset.data[ctx.dataIndex]) > 0,
-                      color:'#fff',
-                      font:{ weight:'700', size:10 },
-                      formatter:value => value,
-                    },
+                    datalabels:MANPOWER_TREND_DATALABELS,
                   },
                   scales:{ x:{ stacked:true }, y:{ stacked:true, ticks:{ precision:0 } } }
                 },

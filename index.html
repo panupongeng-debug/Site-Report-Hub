@@ -960,6 +960,7 @@
 <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
 <script src="engineering-document-v2.js"></script>
+<script src="ms-project-gantt.js"></script>
 <script>
   // Safety Finding — รูปที่อัพโหลดไว้ก่อนหน้า (คอลัมน์ photo_urls เดิม) ให้ถือว่าอยู่ในหมวด Open Picture
   // ใช้เฉพาะกรณีที่ยังไม่มีข้อมูลใน photo_urls_open / photo_urls_close (เรคคอร์ดเก่าที่ยังไม่เคยแก้ไข)
@@ -11362,6 +11363,19 @@
         }
         return window.EngineeringDocumentV2.render(container, {
           url:SUPABASE_URL, headers:HEADERS, xlsx:window.XLSX, escapeHtml, showToast, todayISO
+        });
+      }
+    },
+    {
+      id:'msp_gantt', label:'Gantt Chart (MS Project)', icon:'📊',
+      render(container){
+        if(!window.MsProjectGantt){
+          container.innerHTML = '<div class="dash-empty">โหลดโมดูล Gantt Chart (MS Project) ไม่สำเร็จ</div>';
+          return;
+        }
+        return window.MsProjectGantt.render(container, {
+          url:SUPABASE_URL, headers:HEADERS, xlsx:window.XLSX, escapeHtml, showToast, todayISO,
+          getUser:()=>currentUser, defaultFile:'Work schedule_041226.xml'
         });
       }
     }

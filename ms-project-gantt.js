@@ -446,7 +446,10 @@
       .msg-right{flex:1 1 auto;overflow:auto;position:relative;}
       .msg-table{border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:12px;}
       .msg-table th{position:sticky;top:0;z-index:3;height:${HEAD_H}px;background:#EEF2F7;border-bottom:1px solid var(--line);border-right:1px solid var(--line);font-size:11px;font-weight:800;color:var(--charcoal);text-align:left;padding:3px 6px;white-space:nowrap;vertical-align:top;overflow:hidden;}
-      .msg-th-lbl{height:18px;line-height:18px;overflow:hidden;text-overflow:ellipsis;}
+      .msg-th-lbl{height:18px;line-height:18px;overflow:hidden;text-overflow:ellipsis;cursor:pointer;user-select:none;}
+      .msg-th-lbl:hover{color:var(--progress);}
+      .msg-table th.sorted{background:#E0E9FF;}
+      .msg-table th.sorted .msg-th-lbl{color:var(--progress);}
       .msg-table th input.msg-filter{display:block;width:100%;height:21px;margin-top:2px;font:inherit;font-size:10.5px;font-weight:500;border:1px solid #D5DCE5;border-radius:4px;padding:0 4px;background:#fff;box-sizing:border-box;}
       .msg-table th input.msg-filter:focus{outline:none;border-color:var(--progress);}
       .msg-table th input.msg-filter.on{border-color:#F59E0B;background:#FFFBEB;font-weight:700;}
@@ -549,6 +552,7 @@
     const widthOf = column => Math.max(30, Number(colWidths[column.key]) || column.width);
     const tableWidth = () => COLUMNS.reduce((sum, c)=>sum + widthOf(c), 0);
     let filters = {};
+    let sortState = null; // {key, dir: 1 | -1}
     let leftWidth = tableWidth();
     let undoStack = [], redoStack = [];
     let editing = null;
@@ -689,24 +693,53 @@
       return text.toLowerCase().includes(filter.toLowerCase());
     }
     const activeFilters = () => Object.entries(filters).map(([key, value])=>[key, String(value || '').trim()]).filter(([, value])=>value);
+    // View-only sort (like MS Project "Keep outline structure"): siblings are sorted within their parent,
+    // sub tasks stay under their summary. The task order itself (saved/exported) does not change.
+    const NUMERIC_COLS = new Set(['dur','pct','weight','float']);
+    function displayOrder(){
+      const n = model.tasks.length;
+      if(!sortState) return Array.from({length:n}, (_, i)=>i);
+      const rowOf = rowOfUid();
+      const {key, dir} = sortState;
+      const roots = [], kids = Array.from({length:n}, ()=>[]), stack = [];
+      model.tasks.forEach((task, i)=>{
+        while(stack.length && model.tasks[stack[stack.length - 1]].level >= task.level) stack.pop();
+        (stack.length ? kids[stack[stack.length - 1]] : roots).push(i);
+        stack.push(i);
+      });
+      const value = i => cellText(model.tasks[i], key, rowOf);
+      const compare = (a, b)=>{
+        const va = value(a), vb = value(b);
+        if(va === '' || vb === '') return va === vb ? a - b : va === '' ? 1 : -1; // blanks last
+        const result = NUMERIC_COLS.has(key) ? Number(va) - Number(vb) : va.localeCompare(vb, 'th', {numeric:true, sensitivity:'base'});
+        return (result * dir) || (a - b);
+      };
+      const out = [];
+      const walk = list => list.slice().sort(compare).forEach(i=>{ out.push(i); walk(kids[i]); });
+      walk(roots);
+      return out;
+    }
     const visibleRows = () => {
       if(!model) return [];
+      const order = displayOrder();
       const active = activeFilters();
       if(active.length){
         // Matching tasks plus their summary ancestors (for context); collapse is ignored while filtering.
         const rowOf = rowOfUid();
         const keep = new Set();
         const stack = [];
-        model.tasks.forEach((task, index)=>{
+        order.forEach(index=>{
+          const task = model.tasks[index];
           while(stack.length && model.tasks[stack[stack.length - 1]].level >= task.level) stack.pop();
           if(active.every(([key, value])=>matchesFilter(cellText(task, key, rowOf), value))){ keep.add(index); stack.forEach(i=>keep.add(i)); }
           stack.push(index);
         });
-        return [...keep].sort((a, b)=>a - b);
+        return order.filter(index=>keep.has(index));
       }
       const out = [];
       let hideBelow = Infinity;
-      model.tasks.forEach((task, index)=>{
+      order.forEach(index=>{
+        const task = model.tasks[index];
         if(task.level > hideBelow) return;
         hideBelow = Infinity;
         out.push(index);
@@ -891,8 +924,13 @@
       const rowOf = rowOfUid();
       const rows = visibleRows();
       const html = `<table class="msg-table" style="width:${tableWidth()}px;"><colgroup>${COLUMNS.map(c=>`<col data-col="${c.key}" style="width:${widthOf(c)}px">`).join('')}</colgroup>
-        <thead><tr>${COLUMNS.map(c=>`<th data-col="${c.key}"><div class="msg-th-lbl" title="${esc(c.label)}">${c.label}</div>${c.key === 'row' ? '' :
-          `<input class="msg-filter ${filters[c.key] ? 'on' : ''}" data-filter="${c.key}" value="${esc(filters[c.key] || '')}" placeholder="กรอง" title="พิมพ์เพื่อกรอง (มีคำนี้) · คอลัมน์ตัวเลข/วันที่ใช้ >, <, >=, <=, = ได้ เช่น >0 หรือ <=2027-06-30">`}<span class="msg-col-rs" data-rs="${c.key}" title="ลากเพื่อปรับความกว้าง · ดับเบิลคลิกเพื่อคืนค่าเดิม"></span></th>`).join('')}</tr></thead>
+        <thead><tr>${COLUMNS.map(c=>{
+          const sorted = sortState && sortState.key === c.key;
+          const arrow = sorted ? (sortState.dir > 0 ? ' ▲' : ' ▼') : '';
+          const tip = c.key === 'row' ? 'คลิกเพื่อกลับไปเรียงตามลำดับเดิม' : 'คลิกเพื่อเรียง น้อย→มาก / มาก→น้อย / ยกเลิก';
+          return `<th data-col="${c.key}" class="${sorted ? 'sorted' : ''}"><div class="msg-th-lbl" data-sort="${c.key}" title="${esc(c.label)} — ${tip}">${c.label}${arrow}</div>${c.key === 'row' ? '' :
+          `<input class="msg-filter ${filters[c.key] ? 'on' : ''}" data-filter="${c.key}" value="${esc(filters[c.key] || '')}" placeholder="กรอง" title="พิมพ์เพื่อกรอง (มีคำนี้) · คอลัมน์ตัวเลข/วันที่ใช้ >, <, >=, <=, = ได้ เช่น >0 หรือ <=2027-06-30">`}<span class="msg-col-rs" data-rs="${c.key}" title="ลากเพื่อปรับความกว้าง · ดับเบิลคลิกเพื่อคืนค่าเดิม"></span></th>`;
+        }).join('')}</tr></thead>
         <tbody>${rows.map(index=>{
           const task = model.tasks[index];
           const cls = [task.summary ? 'sum' : '', selected.has(task.uid) ? 'sel' : '', showCritical && task.critical && !task.summary ? 'crit' : ''].join(' ');
@@ -943,6 +981,7 @@
         <span>เริ่ม <b>${esc(model.start)}</b> → เสร็จ <b>${esc(info.projectFinish)}</b> (${info.calendar.workdaysBetween(toDayNum(model.start), toDayNum(info.projectFinish))} วันทำงาน)</span>
         <span>${model.tasks.length} tasks · Critical ${crit}</span>
         ${activeFilters().length ? `<span class="msg-dirty">🔎 กรองอยู่: แสดง ${visibleRows().length} / ${model.tasks.length} แถว</span>` : ''}
+        ${sortState ? `<span class="msg-dirty">↕ เรียงตาม ${esc((COLUMNS.find(c=>c.key === sortState.key) || {}).label || '')} ${sortState.dir > 0 ? 'น้อย→มาก' : 'มาก→น้อย'} (เฉพาะการแสดงผล)</span>` : ''}
         ${weightNote}
         <span>ปฏิทิน: ${esc(model.calendar && model.calendar.name || '-')}</span>
         ${model.sourceFile ? `<span>ที่มา: ${esc(model.sourceFile)}</span>` : ''}
@@ -982,7 +1021,7 @@
           <button class="btn btn-ghost" type="button" data-act="saveBaseline" title="ใช้วันที่ปัจจุบันเป็น Baseline">Set baseline</button>
           <button class="btn btn-ghost" type="button" data-act="expand">▾ All</button>
           <button class="btn btn-ghost" type="button" data-act="collapse">▸ All</button>
-          <button class="btn btn-ghost" type="button" data-act="clearFilter" title="ล้างตัวกรองทุกคอลัมน์">✕ ล้าง Filter</button>
+          <button class="btn btn-ghost" type="button" data-act="clearFilter" title="ล้างตัวกรองและการเรียงลำดับทุกคอลัมน์">✕ ล้าง Filter/Sort</button>
         </div>
         <div class="msg-info" id="msgInfo"></div>
         <div class="msg-props" id="msgProps"></div>
@@ -993,7 +1032,7 @@
         </div>
         <div class="msg-help">
           <b>แก้ไขในตาราง:</b> ดับเบิลคลิกช่อง (หรือ <kbd>F2</kbd> แก้ชื่อ) แล้ว <kbd>Enter</kbd> บันทึก / <kbd>Esc</kbd> ยกเลิก · Predecessors ใช้เลขแถวแบบ MS Project เช่น <kbd>3</kbd>, <kbd>5SS</kbd>, <kbd>7FF+2</kbd>, <kbd>2FS-1d</kbd> · แก้ Start = Start no earlier than
-          · <b>หัวตาราง:</b> พิมพ์ในช่อง "กรอง" ใต้ชื่อคอลัมน์เพื่อกรอง (คอลัมน์ตัวเลข/วันที่ใช้ <kbd>&gt;0</kbd>, <kbd>&lt;=2027-06-30</kbd> ได้; <kbd>Esc</kbd> ล้างช่อง) แสดง Task ที่ตรงพร้อมหัวข้อแม่ · ลากขอบขวาของหัวคอลัมน์เพื่อขยาย/ลดความกว้าง ดับเบิลคลิกขอบเพื่อคืนค่าเดิม
+          · <b>หัวตาราง:</b> พิมพ์ในช่อง "กรอง" ใต้ชื่อคอลัมน์เพื่อกรอง (คอลัมน์ตัวเลข/วันที่ใช้ <kbd>&gt;0</kbd>, <kbd>&lt;=2027-06-30</kbd> ได้; <kbd>Esc</kbd> ล้างช่อง) แสดง Task ที่ตรงพร้อมหัวข้อแม่ · คลิกชื่อคอลัมน์เพื่อ Sort (น้อย→มาก ▲ / มาก→น้อย ▼ / ยกเลิก) เรียงภายในหัวข้อเดียวกันโดยงานย่อยยังอยู่ใต้หัวข้อแม่ และไม่เปลี่ยนลำดับจริงของแผน (คลิก # เพื่อกลับลำดับเดิม) · ลากขอบขวาของหัวคอลัมน์เพื่อขยาย/ลดความกว้าง ดับเบิลคลิกขอบเพื่อคืนค่าเดิม
           · <b>Weight %:</b> ดับเบิลคลิกช่อง Weight % ของ Task ย่อยเพื่อกรอก % ของทั้งโครงการ (เว้นว่าง = 0) หัวข้อรวมแสดงผลรวมให้อัตโนมัติ ทั้งโครงการควรรวมเป็น 100% — ใช้ใน S-Curve และรวม % Done ของหัวข้อ (ถ้ายังไม่กรอกเลยจะใช้ระยะเวลาแทน)
           · <b>Constraint:</b> As late as possible เลื่อน task ให้ช้าที่สุดโดยไม่เลื่อนงานถัดไปหรือวันเสร็จโครงการ; หาก XML มี Constraint ชนิดที่ไม่รองรับ ระบบจะแจ้งและไม่เปลี่ยนค่าเอง
           · <b>บนกราฟ:</b> ลากแท่งเพื่อเลื่อน, ลากขอบขวาเพื่อเปลี่ยนระยะเวลา, ชี้แท่งแล้วลากจุดวงกลมไปยังอีกแท่งเพื่อเชื่อม (ปลาย→ต้น = FS, ต้น→ต้น = SS, ปลาย→ปลาย = FF, ต้น→ปลาย = SF), คลิกเส้นลูกศรเพื่อแก้ชนิด/Lag หรือลบ
@@ -1023,7 +1062,12 @@
       container.querySelector('[data-act="baseline"]').classList.toggle('on', showBaseline);
       container.querySelector('[data-act="undo"]').disabled = !undoStack.length;
       container.querySelector('[data-act="redo"]').disabled = !redoStack.length;
-      container.querySelector('[data-act="clearFilter"]').disabled = !activeFilters().length;
+      container.querySelector('[data-act="clearFilter"]').disabled = !activeFilters().length && !sortState;
+      ['moveUp','moveDown'].forEach(act=>{
+        const button = container.querySelector(`[data-act="${act}"]`);
+        button.disabled = !!sortState;
+        button.title = sortState ? 'ยกเลิกการ Sort ก่อน (คลิกหัวคอลัมน์ # หรือ ✕ ล้าง Filter/Sort) จึงจะย้าย Task ได้' : (act === 'moveUp' ? 'ย้าย Task ที่เลือก (พร้อมงานย่อย) ขึ้น · Alt+↑' : 'ย้าย Task ที่เลือก (พร้อมงานย่อย) ลง · Alt+↓');
+      });
       drawInfo();
       drawProps();
       drawTable();
@@ -1419,6 +1463,14 @@
       });
 
       left.addEventListener('click', event=>{
+        const sortEl = event.target.closest('[data-sort]');
+        if(sortEl && model){
+          const key = sortEl.dataset.sort;
+          if(key === 'row') sortState = null;
+          else if(!sortState || sortState.key !== key) sortState = {key, dir:1};
+          else sortState = sortState.dir > 0 ? {key, dir:-1} : null;
+          draw(); return;
+        }
         if(!model || event.target.closest('thead')) return;
         const fold = event.target.closest('[data-fold]');
         if(fold){
@@ -1533,7 +1585,7 @@
         else if(act === 'baseline'){ showBaseline = !showBaseline; draw(); }
         else if(act === 'saveBaseline') setBaseline();
         else if(act === 'expand' || act === 'collapse'){ model.tasks.forEach(task=>{ if(task.summary) task.collapsed = act === 'collapse'; }); draw(); }
-        else if(act === 'clearFilter'){ filters = {}; draw(); }
+        else if(act === 'clearFilter'){ filters = {}; sortState = null; draw(); }
       });
 
       rootEl.addEventListener('keydown', event=>{
@@ -1542,7 +1594,11 @@
         if((event.ctrlKey || event.metaKey) && key.toLowerCase() === 'z'){ event.preventDefault(); event.shiftKey ? redo() : undo(); return; }
         if((event.ctrlKey || event.metaKey) && key.toLowerCase() === 'y'){ event.preventDefault(); redo(); return; }
         if((event.ctrlKey || event.metaKey) && key.toLowerCase() === 's'){ event.preventDefault(); save(); return; }
-        if((key === 'ArrowDown' || key === 'ArrowUp') && event.altKey){ event.preventDefault(); moveRows(key === 'ArrowDown' ? 1 : -1); return; }
+        if((key === 'ArrowDown' || key === 'ArrowUp') && event.altKey){
+          event.preventDefault();
+          if(sortState) toast('ยกเลิกการ Sort ก่อน (คลิกหัวคอลัมน์ #) จึงจะย้าย Task ได้', true); else moveRows(key === 'ArrowDown' ? 1 : -1);
+          return;
+        }
         if(key === 'ArrowDown' || key === 'ArrowUp'){ event.preventDefault(); moveSelection(key === 'ArrowDown' ? 1 : -1); return; }
         if(key === 'Insert'){ event.preventDefault(); addTask(event.shiftKey); return; }
         if(key === 'Delete'){ event.preventDefault(); deleteSelected(); return; }

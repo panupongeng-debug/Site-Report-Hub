@@ -132,6 +132,7 @@
       .scv-table input.note{width:100%;min-width:120px;}
       .scv-pos{color:#15803D;font-weight:700;} .scv-neg{color:var(--danger);font-weight:700;}
       .scv-help{margin-top:8px;font-size:11px;color:var(--muted);line-height:1.6;}
+      ${gantt.LOCAL_STORE_CSS}
     `;
     document.head.appendChild(style);
   }
@@ -279,6 +280,15 @@
         ${weightInfoHtml()}
         <span class="${dirty ? 'scv-dirty' : ''}">${dirty ? '● ยังไม่ได้บันทึก' : '✓ บันทึกแล้ว' + (lastSaved ? ' ' + esc(String(lastSaved).slice(0,16).replace('T',' ')) : '')}</span>
         ${serverAvailable ? '' : '<span class="scv-dirty">⚠ เชื่อมตาราง project_scurve ไม่ได้ — รัน supabase/project_scurve.sql ใน Supabase (ระหว่างนี้เก็บฉบับร่างในเครื่อง)</span>'}`;
+      const describe = v=>{
+        const entries = v && v.doc && v.doc.entries ? Object.values(v.doc.entries) : [];
+        const count = field => entries.filter(e=>Number.isFinite(e[field])).length;
+        return [count('actual') ? 'Actual ' + count('actual') + ' สัปดาห์' : '', count('plan') ? 'Plan ' + count('plan') : '', count('forecast') ? 'Forecast ' + count('forecast') : ''].filter(Boolean).join(', ') || 'ไม่มีค่าที่กรอก';
+      };
+      gantt.renderLocalStore(container.querySelector('#scvLocal'), [
+        {key:draftKey, label:`S-Curve${V2 ? ' Ver.2' : ''} ฉบับร่าง (หน้านี้)`, describe, warn: dirty ? 'ระวัง: ค่าที่กรอกอยู่ตอนนี้ยังไม่ได้บันทึก — ถ้าปิดหน้าโดยไม่กดบันทึก ค่าจะหาย' : ''},
+        {key: V2 ? DRAFT_KEY : DRAFT_KEY + '_v2', label:`S-Curve${V2 ? ' (V1)' : ' Ver.2'} ฉบับร่าง`, describe}
+      ], esc);
     }
     function drawKpis(rows){
       const box = container.querySelector('#scvKpis');
@@ -529,6 +539,7 @@
           </label>
         </div>
         <div class="scv-info" id="scvInfo"></div>
+        <div class="ls-bar" id="scvLocal" hidden></div>
         <div class="scv-kpis" id="scvKpis"></div>
         <div class="scv-chart">${ChartLib ? '<canvas id="scvCanvas"></canvas>' : '<div class="dash-empty">โหลด Chart.js ไม่สำเร็จ</div>'}</div>
         <div class="scv-table-wrap"><table class="scv-table"><thead><tr>

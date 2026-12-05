@@ -440,7 +440,39 @@
     Promise.all(images.map(img=>img.complete ? null : new Promise(resolve=>{ img.onload = img.onerror = resolve; }))).then(()=>setTimeout(run, 50));
   }
 
-  const core = {parseMsProjectXml, schedule, makeCalendar, parsePreds, formatPred, toMsProjectXml, toDayNum, toIso, isIsoDate, LINK_TYPES, printDocument};
+  // Lists this page's data kept in the browser's localStorage (drafts, settings) with a delete button each.
+  // items: [{key, label, describe(parsedValue) -> text}]; hidden when nothing is stored.
+  function renderLocalStore(box, items, esc, onDeleted){
+    if(!box || typeof localStorage === 'undefined') return;
+    const rows = items.map(item=>{
+      let raw = null;
+      try{ raw = localStorage.getItem(item.key); }catch(e){}
+      if(raw === null) return null;
+      let parsed = null, detail = '';
+      try{ parsed = JSON.parse(raw); detail = item.describe ? item.describe(parsed) || '' : ''; }catch(e){}
+      const localTime = iso=>{ const d = new Date(iso); if(isNaN(d)) return ''; const p = n=>String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+      const savedAt = parsed && parsed.savedAt ? 'บันทึกในเครื่อง ' + localTime(parsed.savedAt) : '';
+      return {item, size: (raw.length * 2 / 1024).toFixed(1), detail, savedAt};
+    }).filter(Boolean);
+    box.hidden = !rows.length;
+    if(!rows.length){ box.innerHTML = ''; return; }
+    box.innerHTML = `<b>💾 ข้อมูลที่เก็บในเครื่องนี้ (localStorage)</b>` + rows.map(r=>`<span class="ls-item" title="${esc(r.item.key)} · ${r.size} KB">
+      ${esc(r.item.label)}${r.detail ? ' · ' + esc(r.detail) : ''}${r.savedAt ? ' · ' + esc(r.savedAt) : ''}
+      <button type="button" class="btn btn-ghost" data-ls-del="${esc(r.item.key)}" title="ลบข้อมูลนี้ออกจากเครื่อง">🗑 ลบ</button></span>`).join('');
+    box.querySelectorAll('[data-ls-del]').forEach(button=>button.addEventListener('click', ()=>{
+      const item = items.find(i=>i.key === button.dataset.lsDel);
+      if(!confirm('ลบ "' + item.label + '" ออกจากเครื่องนี้ใช่หรือไม่?\n(ไม่กระทบข้อมูลที่บันทึกขึ้นระบบแล้ว)' + (item.warn ? '\n' + item.warn : ''))) return;
+      try{ localStorage.removeItem(item.key); }catch(e){}
+      renderLocalStore(box, items, esc, onDeleted);
+      if(onDeleted) onDeleted(item.key);
+    }));
+  }
+  const LOCAL_STORE_CSS = `.ls-bar{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;font-size:11.5px;color:var(--muted);margin-bottom:8px;padding:5px 10px;border:1px dashed #F59E0B;border-radius:8px;background:#FFFBEB;}
+    .ls-bar[hidden]{display:none;}
+    .ls-bar b{color:#92400E;} .ls-item{display:inline-flex;align-items:center;gap:6px;color:var(--ink);}
+    .ls-bar .btn{padding:2px 8px;font-size:11px;flex:0 0 auto;color:var(--danger);border-color:#FECACA;}`;
+
+  const core = {parseMsProjectXml, schedule, makeCalendar, parsePreds, formatPred, toMsProjectXml, toDayNum, toIso, isIsoDate, LINK_TYPES, printDocument, renderLocalStore, LOCAL_STORE_CSS};
 
   // ===================================================================================
   // UI: editable Gantt (task table + time-scaled chart).
@@ -534,6 +566,23 @@
       .msg-pop .row{display:flex;gap:6px;justify-content:flex-end;}
       .msg-pop .btn{padding:6px 10px;font-size:12px;flex:0 0 auto;}
       .msg-help{margin-top:8px;font-size:11px;color:var(--muted);line-height:1.6;}
+      ${LOCAL_STORE_CSS}
+      .msg-modal-bg{position:fixed;inset:0;z-index:9990;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:16px;}
+      .msg-modal{background:#fff;border-radius:10px;box-shadow:0 20px 50px rgba(0,0,0,.3);padding:16px 18px;width:min(680px,100%);max-height:calc(100vh - 32px);overflow:auto;font-size:12.5px;display:flex;flex-direction:column;gap:8px;color:var(--ink);}
+      .msg-modal h3{margin:0 0 2px;font-size:16px;color:var(--charcoal);}
+      .msg-modal .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;}
+      .msg-modal .sec{font-weight:800;color:var(--charcoal);margin-top:4px;}
+      .msg-modal input[type=text],.msg-modal input[type=date]{font:inherit;padding:4px 6px;border:1px solid var(--line);border-radius:5px;}
+      .msg-modal .btn{padding:5px 10px;font-size:12px;flex:0 0 auto;}
+      .msg-modal label.day{display:inline-flex;align-items:center;gap:4px;padding:4px 9px;border:1px solid var(--line);border-radius:6px;cursor:pointer;font-weight:700;}
+      .msg-modal label.day.on{background:#DBEAFE;border-color:#93C5FD;color:#1D4ED8;}
+      .msg-modal .hol-wrap{max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:6px;}
+      .msg-modal table{width:100%;border-collapse:collapse;} .msg-modal th{position:sticky;top:0;background:#EEF2F7;text-align:left;padding:5px 6px;font-size:11px;}
+      .msg-modal td{padding:3px 6px;border-top:1px solid #EEF1F4;} .msg-modal td input[type=text]{width:100%;}
+      .msg-modal tr.bad input[type=date]{border-color:var(--danger);background:#FEF2F2;}
+      .msg-modal .btn.del{color:var(--danger);border-color:#FECACA;padding:3px 7px;}
+      .msg-modal .pv{padding:7px 10px;background:#F8FAFC;border:1px solid var(--line);border-radius:6px;}
+      .msg-modal .note{font-size:11px;color:var(--muted);line-height:1.5;}
       .msg-help kbd{font-family:var(--mono);font-size:10px;padding:1px 4px;border:1px solid var(--line);border-radius:3px;background:#F8FAFC;}
       .msg-props{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;min-height:42px;font-size:12px;margin-bottom:8px;padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:#F8FAFC;white-space:nowrap;}
       .msg-props > b{overflow:hidden;text-overflow:ellipsis;max-width:280px;}
@@ -1033,10 +1082,18 @@
         ${activeFilters().length ? `<span class="msg-dirty">🔎 กรองอยู่: แสดง ${visibleRows().length} / ${model.tasks.length} แถว</span>` : ''}
         ${sortState ? `<span class="msg-dirty">↕ เรียงตาม ${esc((COLUMNS.find(c=>c.key === sortState.key) || {}).label || '')} ${sortState.dir > 0 ? 'น้อย→มาก' : 'มาก→น้อย'} (เฉพาะการแสดงผล)</span>` : ''}
         ${weightNote}
-        <span>ปฏิทิน: ${esc(model.calendar && model.calendar.name || '-')}</span>
+        <span>ปฏิทิน: ${esc(model.calendar && model.calendar.name || '-')} (ทำงาน ${(model.calendar && Array.isArray(model.calendar.workWeek) ? model.calendar.workWeek : [1,1,1,1,1,1,1]).filter(Boolean).length} วัน/สัปดาห์${model.calendar && model.calendar.holidays && model.calendar.holidays.length ? ' · วันหยุด ' + model.calendar.holidays.length + ' รายการ' : ''})</span>
         ${model.sourceFile ? `<span>ที่มา: ${esc(model.sourceFile)}</span>` : ''}
         <span class="${dirty ? 'msg-dirty' : ''}">${dirty ? '● ยังไม่ได้บันทึก' : '✓ บันทึกแล้ว' + (lastSaved ? ' ' + esc(String(lastSaved).slice(0,16).replace('T',' ')) : '')}</span>
         ${serverAvailable ? '' : '<span class="msg-dirty">⚠ เชื่อมตาราง ms_project_schedules ไม่ได้ — รัน supabase/ms_project_schedule.sql (ระหว่างนี้เก็บฉบับร่างในเครื่อง)</span>'}`;
+      drawLocalStore();
+    }
+    function drawLocalStore(){
+      renderLocalStore(container.querySelector('#msgLocal'), [
+        {key:DRAFT_KEY, label:'แผนงานฉบับร่าง (ยังไม่ได้บันทึก)', describe: v=>v && v.model && Array.isArray(v.model.tasks) ? v.model.tasks.length + ' tasks' : '',
+          warn: dirty ? 'ระวัง: แผนที่แก้อยู่ตอนนี้ยังไม่ได้บันทึก — ถ้าปิดหน้าโดยไม่กดบันทึก การแก้ไขจะหาย' : ''},
+        {key:COLS_KEY, label:'ความกว้างคอลัมน์ที่ปรับไว้', describe: v=>v ? Object.keys(v).length + ' คอลัมน์' : ''}
+      ], esc, key=>{ if(key === COLS_KEY){ colWidths = {}; draw(); } });
     }
 
     function drawShell(){
@@ -1070,11 +1127,13 @@
           <button class="btn btn-ghost" type="button" data-act="critical">Critical path</button>
           <button class="btn btn-ghost" type="button" data-act="baseline">Baseline</button>
           <button class="btn btn-ghost" type="button" data-act="saveBaseline" title="ใช้วันที่ปัจจุบันเป็น Baseline">Set baseline</button>
+          <button class="btn btn-ghost" type="button" data-act="calendar" title="กำหนดวันทำงานในสัปดาห์และวันหยุดพิเศษ">📅 ปฏิทิน</button>
           <button class="btn btn-ghost" type="button" data-act="expand">▾ All</button>
           <button class="btn btn-ghost" type="button" data-act="collapse">▸ All</button>
           <button class="btn btn-ghost" type="button" data-act="clearFilter" title="ล้างตัวกรองและการเรียงลำดับทุกคอลัมน์">✕ ล้าง Filter/Sort</button>
         </div>
         <div class="msg-info" id="msgInfo"></div>
+        <div class="ls-bar" id="msgLocal" hidden></div>
         <div class="msg-props" id="msgProps"></div>
         <div class="msg-split">
           <div class="msg-left" style="width:${leftWidth}px;"></div>
@@ -1104,6 +1163,7 @@
       container.querySelector('.msg-left').style.display = empty ? 'none' : '';
       container.querySelector('.msg-splitter').style.display = empty ? 'none' : '';
       if(empty){
+        drawLocalStore();
         container.querySelector('#msgInfo').innerHTML = serverAvailable ? '' : '<span class="msg-dirty">⚠ เชื่อมตาราง ms_project_schedules ไม่ได้ — รัน supabase/ms_project_schedule.sql ใน Supabase ก่อน (ระหว่างนี้จะเก็บข้อมูลไว้ในเครื่อง)</span>';
         container.querySelector('.msg-left').innerHTML = '';
         container.querySelector('.msg-right').innerHTML = '<div class="dash-empty" style="padding:40px;">ยังไม่มีแผนงาน — กด "📥 นำเข้า MS Project XML" แล้วเลือกไฟล์ที่ Save As เป็น XML จาก MS Project (เช่น Work schedule_041226.xml)</div>';
@@ -1294,6 +1354,108 @@
         if(sel.length === 1){ model.tasks[sel[0]].preds = []; model.tasks.forEach(task=>{ task.preds = (task.preds || []).filter(link=>link.uid !== model.tasks[sel[0]].uid); }); }
         else sel.forEach(index=>{ const task = model.tasks[index]; task.preds = (task.preds || []).filter(link=>!uids.has(link.uid)); });
       });
+    }
+    // ---------- working calendar (work week + holidays) ----------
+    const WEEKDAY_TH = ['อา','จ','อ','พ','พฤ','ศ','ส'];
+    const WEEK_PRESETS = [
+      {label:'7 วัน (ทุกวัน)', week:[true,true,true,true,true,true,true]},
+      {label:'6 วัน (หยุดอาทิตย์)', week:[false,true,true,true,true,true,true]},
+      {label:'5 วัน (จ–ศ)', week:[false,true,true,true,true,true,false]}
+    ];
+    function openCalendarDialog(){
+      document.querySelectorAll('.msg-modal-bg').forEach(el=>el.remove());
+      const current = model.calendar || {};
+      const draft = {
+        name: current.name || 'Standard',
+        workWeek: Array.isArray(current.workWeek) && current.workWeek.length === 7 ? current.workWeek.slice() : [true,true,true,true,true,true,true],
+        holidays: (current.holidays || []).map(h=>({from:h.from || '', to:h.to || '', name:h.name || ''}))
+      };
+      const bg = document.createElement('div');
+      bg.className = 'msg-modal-bg';
+      document.body.appendChild(bg);
+      const close = ()=>bg.remove();
+      bg.addEventListener('pointerdown', event=>{ if(event.target === bg) close(); });
+
+      // Result preview: project finish with the edited calendar (computed on a copy).
+      const preview = ()=>{
+        try{
+          if(!draft.workWeek.some(Boolean)) return '<span style="color:var(--danger);">ต้องมีวันทำงานอย่างน้อย 1 วัน</span>';
+          const copy = JSON.parse(snapshot());
+          copy.calendar = {name:draft.name, workWeek:draft.workWeek, holidays:draft.holidays.filter(h=>isIsoDate(h.from) && isIsoDate(h.to) && h.from <= h.to)};
+          const result = schedule(copy);
+          const days = result.calendar.workdaysBetween(toDayNum(copy.start), toDayNum(result.projectFinish));
+          const changed = result.projectFinish !== info.projectFinish;
+          return `วันเสร็จโครงการ: <b>${esc(info.projectFinish)}</b>${changed ? ` → <b style="color:${result.projectFinish > info.projectFinish ? 'var(--danger)' : '#15803D'};">${esc(result.projectFinish)}</b>` : ' (ไม่เปลี่ยน)'} · ${days} วันทำงาน`;
+        }catch(error){ return '<span style="color:var(--danger);">' + esc(error.message) + '</span>'; }
+      };
+      const render = ()=>{
+        const sorted = draft.holidays.map((h, i)=>({...h, i}));
+        bg.innerHTML = `<div class="msg-modal" role="dialog" aria-label="ปฏิทินการทำงาน">
+          <h3>📅 ปฏิทินการทำงาน</h3>
+          <label class="row">ชื่อปฏิทิน <input type="text" data-cal="name" value="${esc(draft.name)}" style="flex:1;"></label>
+          <div class="sec">วันทำงานในสัปดาห์</div>
+          <div class="row">${[1,2,3,4,5,6,0].map(d=>`<label class="day ${draft.workWeek[d] ? 'on' : ''}"><input type="checkbox" data-day="${d}" ${draft.workWeek[d] ? 'checked' : ''}> ${WEEKDAY_TH[d]}</label>`).join('')}
+            <span style="flex:1"></span>${WEEK_PRESETS.map((p, i)=>`<button type="button" class="btn btn-ghost" data-preset="${i}">${p.label}</button>`).join('')}</div>
+          <div class="sec">วันหยุดพิเศษ (${draft.holidays.length})</div>
+          <div class="hol-wrap"><table><thead><tr><th>ตั้งแต่</th><th>ถึง</th><th>ชื่อวันหยุด</th><th></th></tr></thead><tbody>
+            ${sorted.length ? sorted.map(h=>`<tr data-h="${h.i}" class="${isIsoDate(h.from) && isIsoDate(h.to) && h.from <= h.to ? '' : 'bad'}">
+              <td><input type="date" data-hf="from" value="${esc(h.from)}"></td><td><input type="date" data-hf="to" value="${esc(h.to)}"></td>
+              <td><input type="text" data-hf="name" value="${esc(h.name)}" placeholder="เช่น วันสงกรานต์"></td>
+              <td><button type="button" class="btn btn-ghost del" data-hdel="${h.i}" title="ลบ">🗑</button></td></tr>`).join('')
+              : '<tr><td colspan="4" style="color:var(--muted);text-align:center;padding:10px;">ยังไม่มีวันหยุดพิเศษ</td></tr>'}
+          </tbody></table></div>
+          <div class="row"><button type="button" class="btn btn-ghost" data-hadd>＋ เพิ่มวันหยุด</button>
+            <button type="button" class="btn btn-ghost" data-hsort>↕ เรียงตามวันที่</button>
+            <span style="color:var(--muted);font-size:11px;">วันหยุดวันเดียวให้ใส่ "ตั้งแต่" กับ "ถึง" วันเดียวกัน</span></div>
+          <div class="pv" data-preview>${preview()}</div>
+          <div class="note">ระยะเวลา (Duration) ของ task นับเป็นวันทำงาน — เมื่อเปลี่ยนวันทำงาน/วันหยุด วันที่ Start/Finish จะถูกคำนวณใหม่ (Baseline ไม่เปลี่ยน ใช้เทียบความล่าช้าได้) และ S-Curve จะใช้ปฏิทินนี้ด้วย</div>
+          <div class="row" style="justify-content:flex-end;"><button type="button" class="btn btn-ghost" data-cancel>ยกเลิก</button>
+            <button type="button" class="btn btn-ghost" data-apply style="background:var(--progress);border-color:var(--progress);color:#fff;">ใช้ปฏิทินนี้</button></div>
+        </div>`;
+      };
+      const refreshPreview = ()=>{ const box = bg.querySelector('[data-preview]'); if(box) box.innerHTML = preview(); };
+      render();
+      bg.addEventListener('input', event=>{
+        const el = event.target;
+        if(el.dataset.cal === 'name'){ draft.name = el.value; return; }
+        const tr = el.closest('tr[data-h]');
+        if(tr && el.dataset.hf){
+          const h = draft.holidays[Number(tr.dataset.h)];
+          h[el.dataset.hf] = el.value;
+          if(el.dataset.hf === 'from' && isIsoDate(el.value) && (!isIsoDate(h.to) || h.to < el.value)){ h.to = el.value; tr.querySelector('[data-hf="to"]').value = el.value; }
+          tr.classList.toggle('bad', !(isIsoDate(h.from) && isIsoDate(h.to) && h.from <= h.to));
+          if(el.dataset.hf !== 'name') refreshPreview();
+        }
+      });
+      bg.addEventListener('change', event=>{
+        const el = event.target;
+        if(el.dataset.day !== undefined){ draft.workWeek[Number(el.dataset.day)] = el.checked; render(); }
+      });
+      bg.addEventListener('click', event=>{
+        const el = event.target.closest('button');
+        if(!el) return;
+        if(el.dataset.preset !== undefined){ draft.workWeek = WEEK_PRESETS[Number(el.dataset.preset)].week.slice(); render(); }
+        else if(el.hasAttribute('data-hadd')){
+          draft.holidays.push({from:'', to:'', name:''});
+          render();
+          const inputs = bg.querySelectorAll('[data-hf="from"]');
+          if(inputs.length) inputs[inputs.length - 1].focus();
+        }
+        else if(el.dataset.hdel !== undefined){ draft.holidays.splice(Number(el.dataset.hdel), 1); render(); }
+        else if(el.hasAttribute('data-hsort')){ draft.holidays.sort((a, b)=>(a.from || '9').localeCompare(b.from || '9')); render(); }
+        else if(el.hasAttribute('data-cancel')) close();
+        else if(el.hasAttribute('data-apply')){
+          if(!draft.workWeek.some(Boolean)){ toast('ต้องมีวันทำงานอย่างน้อย 1 วัน', true); return; }
+          const bad = draft.holidays.filter(h=>(h.from || h.to) && !(isIsoDate(h.from) && isIsoDate(h.to) && h.from <= h.to));
+          if(bad.length){ toast('วันหยุด ' + bad.length + ' รายการวันที่ไม่ถูกต้อง (ถึง ต้องไม่ก่อน ตั้งแต่) — แก้หรือลบก่อน', true); return; }
+          const holidays = draft.holidays.filter(h=>h.from && h.to).sort((a, b)=>a.from.localeCompare(b.from)).map(h=>({from:h.from, to:h.to, name:h.name.trim()}));
+          if(commit(()=>{ model.calendar = {name: draft.name.trim() || 'Standard', workWeek: draft.workWeek.slice(), holidays}; })){
+            close();
+            toast('ใช้ปฏิทินใหม่แล้ว (วันทำงาน ' + draft.workWeek.filter(Boolean).length + ' วัน/สัปดาห์ · วันหยุด ' + holidays.length + ' รายการ) — กด "บันทึก" เพื่อเก็บขึ้นระบบ');
+          }
+        }
+      });
+      bg.addEventListener('keydown', event=>{ event.stopPropagation(); if(event.key === 'Escape') close(); });
     }
     function setBaseline(){
       if(!confirm('ใช้วันที่ Start/Finish ปัจจุบันเป็น Baseline ใหม่ใช่หรือไม่?')) return;
@@ -1654,6 +1816,7 @@
           handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up);
           handle.classList.remove('drag');
           try{ localStorage.setItem(COLS_KEY, JSON.stringify(colWidths)); }catch(e){}
+          drawLocalStore();
         };
         handle.addEventListener('pointermove', move);
         handle.addEventListener('pointerup', up);
@@ -1706,6 +1869,7 @@
         else if(act === 'critical'){ showCritical = !showCritical; draw(); }
         else if(act === 'baseline'){ showBaseline = !showBaseline; draw(); }
         else if(act === 'saveBaseline') setBaseline();
+        else if(act === 'calendar') openCalendarDialog();
         else if(act === 'expand' || act === 'collapse'){ model.tasks.forEach(task=>{ if(task.summary) task.collapsed = act === 'collapse'; }); draw(); }
         else if(act === 'clearFilter'){ filters = {}; sortState = null; draw(); }
       });

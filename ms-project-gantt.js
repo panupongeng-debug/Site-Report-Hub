@@ -969,6 +969,8 @@
           <button class="btn btn-ghost" type="button" data-act="delete" title="Delete">🗑</button>
           <button class="btn btn-ghost" type="button" data-act="outdent" title="Shift+Tab">⇤</button>
           <button class="btn btn-ghost" type="button" data-act="indent" title="Tab">⇥</button>
+          <button class="btn btn-ghost" type="button" data-act="moveUp" title="ย้าย Task ที่เลือก (พร้อมงานย่อย) ขึ้น · Alt+↑">▲</button>
+          <button class="btn btn-ghost" type="button" data-act="moveDown" title="ย้าย Task ที่เลือก (พร้อมงานย่อย) ลง · Alt+↓">▼</button>
           <button class="btn btn-ghost" type="button" data-act="link" title="เชื่อม Task ที่เลือก (FS)">🔗 Link</button>
           <button class="btn btn-ghost" type="button" data-act="unlink" title="ยกเลิกการเชื่อม Task ที่เลือก">⛓ Unlink</button>
           <span class="sep"></span>
@@ -995,7 +997,7 @@
           · <b>Weight %:</b> ดับเบิลคลิกช่อง Weight % ของ Task ย่อยเพื่อกรอก % ของทั้งโครงการ (เว้นว่าง = 0) หัวข้อรวมแสดงผลรวมให้อัตโนมัติ ทั้งโครงการควรรวมเป็น 100% — ใช้ใน S-Curve และรวม % Done ของหัวข้อ (ถ้ายังไม่กรอกเลยจะใช้ระยะเวลาแทน)
           · <b>Constraint:</b> As late as possible เลื่อน task ให้ช้าที่สุดโดยไม่เลื่อนงานถัดไปหรือวันเสร็จโครงการ; หาก XML มี Constraint ชนิดที่ไม่รองรับ ระบบจะแจ้งและไม่เปลี่ยนค่าเอง
           · <b>บนกราฟ:</b> ลากแท่งเพื่อเลื่อน, ลากขอบขวาเพื่อเปลี่ยนระยะเวลา, ชี้แท่งแล้วลากจุดวงกลมไปยังอีกแท่งเพื่อเชื่อม (ปลาย→ต้น = FS, ต้น→ต้น = SS, ปลาย→ปลาย = FF, ต้น→ปลาย = SF), คลิกเส้นลูกศรเพื่อแก้ชนิด/Lag หรือลบ
-          · <kbd>↑</kbd><kbd>↓</kbd> เลือกแถว, <kbd>Insert</kbd> เพิ่ม Task, <kbd>Delete</kbd> ลบ, <kbd>Tab</kbd>/<kbd>Shift+Tab</kbd> ย่อ/ขยายระดับ, <kbd>Ctrl+Z</kbd>/<kbd>Ctrl+Y</kbd>, <kbd>Ctrl</kbd>+ล้อเมาส์ซูม
+          · <kbd>↑</kbd><kbd>↓</kbd> เลือกแถว, <kbd>Insert</kbd> เพิ่ม Task, <kbd>Delete</kbd> ลบ, <kbd>Tab</kbd>/<kbd>Shift+Tab</kbd> ย่อ/ขยายระดับ, <kbd>Alt+↑</kbd>/<kbd>Alt+↓</kbd> (หรือ ▲▼) ย้าย Task ขึ้น/ลงพร้อมงานย่อย, <kbd>Ctrl+Z</kbd>/<kbd>Ctrl+Y</kbd>, <kbd>Ctrl</kbd>+ล้อเมาส์ซูม
         </div>
       </div>`;
       bindShell();
@@ -1123,6 +1125,42 @@
         if(!model.tasks.length) throw new Error('ต้องมีอย่างน้อย 1 task');
       });
       selected = new Set(); draw();
+    }
+    // Move the selected task(s) — each with its sub tasks — above/below the neighbouring sibling,
+    // keeping the outline (like MS Project). Links use UIDs, so they stay intact.
+    function moveRows(delta){
+      const sel = selectedIndexes();
+      if(!sel.length) return;
+      const roots = sel.filter(index=>{
+        for(let p = index - 1, lvl = model.tasks[index].level; p >= 0; p--){
+          if(model.tasks[p].level < lvl){ if(selected.has(model.tasks[p].uid)) return false; lvl = model.tasks[p].level; }
+        }
+        return true;
+      });
+      const level = model.tasks[roots[0]].level;
+      const start = roots[0], end = descendantsEnd(roots[roots.length - 1]);
+      // The selection must be one contiguous run of siblings.
+      const blocks = [];
+      for(let k = start; k < end; k = descendantsEnd(k)) blocks.push(k);
+      if(blocks.length !== roots.length || blocks.some((k, r)=>k !== roots[r] || model.tasks[k].level !== level)){
+        toast('เลือก Task ที่อยู่ติดกันและอยู่ระดับเดียวกันเพื่อย้ายพร้อมกัน', true); return;
+      }
+      let from, to;
+      if(delta < 0){
+        let p = start - 1;
+        while(p >= 0 && model.tasks[p].level > level) p--;
+        if(p < 0 || model.tasks[p].level < level){ toast('อยู่บนสุดของกลุ่มแล้ว (ใช้ ⇤ เพื่อย้ายออกจากกลุ่ม)', true); return; }
+        from = p; to = end;
+        commit(()=>{ const block = model.tasks.slice(start, end); model.tasks.splice(start, end - start); model.tasks.splice(from, 0, ...block); });
+      }else{
+        if(end >= model.tasks.length || model.tasks[end].level !== level){ toast('อยู่ล่างสุดของกลุ่มแล้ว (ใช้ ⇤ เพื่อย้ายออกจากกลุ่ม)', true); return; }
+        from = start; to = descendantsEnd(end);
+        commit(()=>{ const next = model.tasks.slice(end, to); model.tasks.splice(end, to - end); model.tasks.splice(from, 0, ...next); });
+      }
+      void to;
+      refreshSelection();
+      const first = container.querySelector('.msg-left tr.sel');
+      if(first) first.scrollIntoView({block:'nearest'});
     }
     function indent(delta){
       const sel = selectedIndexes();
@@ -1481,6 +1519,8 @@
         else if(act === 'delete') deleteSelected();
         else if(act === 'indent') indent(1);
         else if(act === 'outdent') indent(-1);
+        else if(act === 'moveUp') moveRows(-1);
+        else if(act === 'moveDown') moveRows(1);
         else if(act === 'link') linkSelected();
         else if(act === 'unlink') unlinkSelected();
         else if(act === 'fit') fitToWidth();
@@ -1502,6 +1542,7 @@
         if((event.ctrlKey || event.metaKey) && key.toLowerCase() === 'z'){ event.preventDefault(); event.shiftKey ? redo() : undo(); return; }
         if((event.ctrlKey || event.metaKey) && key.toLowerCase() === 'y'){ event.preventDefault(); redo(); return; }
         if((event.ctrlKey || event.metaKey) && key.toLowerCase() === 's'){ event.preventDefault(); save(); return; }
+        if((key === 'ArrowDown' || key === 'ArrowUp') && event.altKey){ event.preventDefault(); moveRows(key === 'ArrowDown' ? 1 : -1); return; }
         if(key === 'ArrowDown' || key === 'ArrowUp'){ event.preventDefault(); moveSelection(key === 'ArrowDown' ? 1 : -1); return; }
         if(key === 'Insert'){ event.preventDefault(); addTask(event.shiftKey); return; }
         if(key === 'Delete'){ event.preventDefault(); deleteSelected(); return; }

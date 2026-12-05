@@ -535,7 +535,7 @@
       .msg-pop .btn{padding:6px 10px;font-size:12px;flex:0 0 auto;}
       .msg-help{margin-top:8px;font-size:11px;color:var(--muted);line-height:1.6;}
       .msg-help kbd{font-family:var(--mono);font-size:10px;padding:1px 4px;border:1px solid var(--line);border-radius:3px;background:#F8FAFC;}
-      .msg-props{display:flex;flex-wrap:nowrap;overflow:hidden;gap:8px 14px;align-items:center;height:42px;font-size:12px;margin-bottom:8px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:#F8FAFC;white-space:nowrap;}
+      .msg-props{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;min-height:42px;font-size:12px;margin-bottom:8px;padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:#F8FAFC;white-space:nowrap;}
       .msg-props > b{overflow:hidden;text-overflow:ellipsis;max-width:280px;}
       .msg-props label{display:flex;align-items:center;gap:6px;color:var(--muted);}
       .msg-props input,.msg-props select{font:inherit;padding:4px 6px;border:1px solid var(--line);border-radius:5px;}
@@ -980,7 +980,11 @@
       box.innerHTML = `<b style="color:var(--charcoal);">${esc(task.wbs + ' ' + task.name)}</b>
         <label>Constraint <select id="msgPropCtype">${CONSTRAINTS.map(c=>`<option value="${c.v}" ${c.v === (task.ctype || 0) ? 'selected' : ''}>${c.label}</option>`).join('')}</select></label>
         <label>วันที่ <input type="date" id="msgPropCdate" value="${esc(task.cdate || task.start)}" ${hasConstraintDate(task.ctype || 0) ? '' : 'disabled'}></label>
-        <label>Baseline <span style="font-family:var(--mono);color:var(--ink);">${esc(task.bStart || '-')} → ${esc(task.bFinish || '-')}</span></label>
+        <label title="แก้วันที่ Baseline ของ task นี้ (ใช้คำนวณเส้น Plan ใน S-Curve) · กรอกช่องเดียว ระบบเติมอีกช่องตามระยะเวลา · ✕ = ล้าง Baseline">Baseline
+          <input type="date" id="msgPropBStart" value="${esc(task.bStart || '')}" style="width:122px;"> →
+          <input type="date" id="msgPropBFinish" value="${esc(task.bFinish || '')}" style="width:122px;">
+          ${task.bStart || task.bFinish ? '<button type="button" id="msgPropBClear" class="btn btn-ghost" style="padding:2px 7px;font-size:11px;" title="ล้าง Baseline ของ task นี้">✕</button>' : ''}
+          ${task.bStart && (task.bStart !== task.start || task.bFinish !== task.finish) ? `<span style="font-family:var(--mono);color:${toDayNum(task.finish) > toDayNum(task.bFinish || task.finish) ? '#B91C1C' : '#15803D'};" title="Finish ปัจจุบันเทียบ Baseline Finish">${(d=>d > 0 ? '+' + d : String(d))(toDayNum(task.finish) - toDayNum(task.bFinish || task.finish))} วัน</span>` : ''}</label>
         <label>Total float <span style="font-family:var(--mono);color:var(--ink);">${task.float} วัน${task.critical ? ' · <b style="color:#B91C1C;">Critical</b>' : ''}</span></label>
         <label style="flex:1 1 auto;min-width:120px;">Notes <input type="text" id="msgPropNotes" value="${esc(task.notes || '')}" style="flex:1;min-width:0;"></label>`;
       box.querySelector('#msgPropCtype').addEventListener('change', event=>{
@@ -994,6 +998,24 @@
       box.querySelector('#msgPropNotes').addEventListener('change', event=>{
         commit(()=>{ model.tasks[taskIndex(task.uid)].notes = event.target.value; });
       });
+      const onBaseline = ()=>{
+        const startValue = box.querySelector('#msgPropBStart').value, finishValue = box.querySelector('#msgPropBFinish').value;
+        commit(()=>{
+          const t = model.tasks[taskIndex(task.uid)];
+          if(!startValue && !finishValue){ t.bStart = null; t.bFinish = null; return; }
+          let bStart = isIsoDate(startValue) ? startValue : null, bFinish = isIsoDate(finishValue) ? finishValue : null;
+          // Fill a missing end from the task's current duration (working days).
+          const cal = info.calendar, span = Math.max(1, t.span || 1);
+          if(bStart && !bFinish) bFinish = t.milestone ? bStart : toIso(cal.dayAt(cal.index(toDayNum(bStart)) + span - 1));
+          if(bFinish && !bStart) bStart = t.milestone ? bFinish : toIso(cal.dayAt(cal.index(toDayNum(bFinish) + 1) - span));
+          if(bFinish < bStart) throw new Error('Baseline Finish ต้องไม่ก่อน Baseline Start');
+          t.bStart = bStart; t.bFinish = bFinish;
+        });
+      };
+      box.querySelector('#msgPropBStart').addEventListener('change', onBaseline);
+      box.querySelector('#msgPropBFinish').addEventListener('change', onBaseline);
+      const clearButton = box.querySelector('#msgPropBClear');
+      if(clearButton) clearButton.addEventListener('click', ()=>commit(()=>{ const t = model.tasks[taskIndex(task.uid)]; t.bStart = null; t.bFinish = null; }));
     }
 
     function drawInfo(){
@@ -1062,6 +1084,7 @@
         <div class="msg-help">
           <b>แก้ไขในตาราง:</b> ดับเบิลคลิกช่อง (หรือ <kbd>F2</kbd> แก้ชื่อ) แล้ว <kbd>Enter</kbd> บันทึก / <kbd>Esc</kbd> ยกเลิก · Predecessors ใช้เลขแถวแบบ MS Project เช่น <kbd>3</kbd>, <kbd>5SS</kbd>, <kbd>7FF+2</kbd>, <kbd>2FS-1d</kbd> · แก้ Start = Start no earlier than
           · <b>หัวตาราง:</b> พิมพ์ในช่อง "กรอง" ใต้ชื่อคอลัมน์เพื่อกรอง (คอลัมน์ตัวเลข/วันที่ใช้ <kbd>&gt;0</kbd>, <kbd>&lt;=2027-06-30</kbd> ได้; <kbd>Esc</kbd> ล้างช่อง) แสดง Task ที่ตรงพร้อมหัวข้อแม่ · คลิกชื่อคอลัมน์เพื่อ Sort (น้อย→มาก ▲ / มาก→น้อย ▼ / ยกเลิก) เรียงภายในหัวข้อเดียวกันโดยงานย่อยยังอยู่ใต้หัวข้อแม่ และไม่เปลี่ยนลำดับจริงของแผน (คลิก # เพื่อกลับลำดับเดิม) · ลากขอบขวาของหัวคอลัมน์เพื่อขยาย/ลดความกว้าง ดับเบิลคลิกขอบเพื่อคืนค่าเดิม
+          · <b>Baseline:</b> ปุ่ม Set baseline = ใช้วันที่ปัจจุบันของทุก task; แก้ราย task ได้ที่ช่อง Baseline ในแถบด้านบนเมื่อเลือก task (✕ = ล้าง)
           · <b>Weight %:</b> ดับเบิลคลิกช่อง Weight % ของ Task ย่อยเพื่อกรอก % ของทั้งโครงการ (เว้นว่าง = 0) หัวข้อรวมแสดงผลรวมให้อัตโนมัติ ทั้งโครงการควรรวมเป็น 100% — ใช้ใน S-Curve และรวม % Done ของหัวข้อ (ถ้ายังไม่กรอกเลยจะใช้ระยะเวลาแทน)
           · <b>Constraint:</b> As late as possible เลื่อน task ให้ช้าที่สุดโดยไม่เลื่อนงานถัดไปหรือวันเสร็จโครงการ; หาก XML มี Constraint ชนิดที่ไม่รองรับ ระบบจะแจ้งและไม่เปลี่ยนค่าเอง
           · <b>บนกราฟ:</b> ลากแท่งเพื่อเลื่อน, ลากขอบขวาเพื่อเปลี่ยนระยะเวลา, ชี้แท่งแล้วลากจุดวงกลมไปยังอีกแท่งเพื่อเชื่อม (ปลาย→ต้น = FS, ต้น→ต้น = SS, ปลาย→ปลาย = FF, ต้น→ปลาย = SF), คลิกเส้นลูกศรเพื่อแก้ชนิด/Lag หรือลบ

@@ -965,6 +965,7 @@
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
 <script src="engineering-document-v2.js"></script>
 <script src="ms-project-gantt.js"></script>
+<script src="project-scurve.js"></script>
 <script>
   // Safety Finding — รูปที่อัพโหลดไว้ก่อนหน้า (คอลัมน์ photo_urls เดิม) ให้ถือว่าอยู่ในหมวด Open Picture
   // ใช้เฉพาะกรณีที่ยังไม่มีข้อมูลใน photo_urls_open / photo_urls_close (เรคคอร์ดเก่าที่ยังไม่เคยแก้ไข)
@@ -11382,6 +11383,32 @@
           getUser:()=>currentUser, defaultFile:'Work schedule_041226.xml'
         });
       }
+    },
+    {
+      id:'msp_scurve', label:'S-Curve (Overall Progress)', icon:'📈',
+      render(container){
+        if(!window.ProjectSCurve || !window.MsProjectGantt){
+          container.innerHTML = '<div class="dash-empty">โหลดโมดูล S-Curve ไม่สำเร็จ</div>';
+          return;
+        }
+        return window.ProjectSCurve.render(container, {
+          url:SUPABASE_URL, headers:HEADERS, xlsx:window.XLSX, Chart:window.Chart, escapeHtml, showToast, todayISO,
+          getUser:()=>currentUser
+        });
+      }
+    },
+    {
+      id:'msp_scurve_v2', label:'S-Curve (Overall Progress) Ver.2', icon:'📈',
+      render(container){
+        if(!window.ProjectSCurve || !window.MsProjectGantt){
+          container.innerHTML = '<div class="dash-empty">โหลดโมดูล S-Curve Ver.2 ไม่สำเร็จ</div>';
+          return;
+        }
+        return window.ProjectSCurve.render(container, {
+          url:SUPABASE_URL, headers:HEADERS, xlsx:window.XLSX, Chart:window.Chart, escapeHtml, showToast, todayISO,
+          getUser:()=>currentUser, version:2
+        });
+      }
     }
   ];
 
@@ -12432,7 +12459,7 @@
     return `<button class="nav-btn ${m.id===activeModule.id?'active':''}" data-id="${m.id}" title="${escapeHtml(m.label)}"><span class="ic">${m.icon}</span><span class="lbl">${escapeHtml(m.label)}</span></button>`;
   }
   function renderModuleRow(){
-    const underDevelopmentIds = new Set(['dash_schedule', 'progress_data_table', 'engdoc_status']);
+    const underDevelopmentIds = new Set(['dash_schedule', 'progress_data_table', 'engdoc_status', 'msp_scurve']);
     const dashboards = allDashboards();
     $('#navReports').innerHTML = MODULES.map(navBtnHtml).join('') + CUSTOM_REPORTS.map(navBtnHtml).join('');
     $('#navDatabase').innerHTML = DATABASE_REPORTS.filter(m=>!underDevelopmentIds.has(m.id)).map(navBtnHtml).join('');

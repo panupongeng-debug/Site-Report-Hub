@@ -22,22 +22,31 @@
     return Math.min(1, cal.workdaysBetween(s, Math.min(day, f)) / total);
   }
 
-  // Leaf tasks are weighted by duration (max(1, days)) — the same weighting the Gantt uses
-  // to roll % Done up to summary tasks, so "Actual from Gantt" is on the same scale as the plan.
+  // Leaf weights: Weight % entered in the Gantt (blank = 0) when any task has one; otherwise duration
+  // (max(1, days)), the same weighting the Gantt uses to roll % Done up, so both stay on one scale.
+  // Totals other than 100 are normalised by dividing by the sum.
   function prepare(model){
     const copy = JSON.parse(JSON.stringify(model));
     gantt.schedule(copy);
     const cal = gantt.makeCalendar(copy.calendar, copy.start);
-    const leaves = copy.tasks.filter(task=>!task.summary).map(task=>({
-      weight: Math.max(1, Number(task.span) || 0),
+    const leafTasks = copy.tasks.filter(task=>!task.summary);
+    const byWeight = leafTasks.some(task=>Number(task.weight) > 0);
+    const leaves = leafTasks.map(task=>({
+      weight: byWeight ? (Number(task.weight) > 0 ? Number(task.weight) : 0) : Math.max(1, Number(task.span) || 0),
       milestone: !!task.milestone,
       start: task.start, finish: task.finish,
       bStart: gantt.isIsoDate(task.bStart) ? task.bStart : task.start,
       bFinish: gantt.isIsoDate(task.bFinish) ? task.bFinish : task.finish,
       pct: Math.max(0, Math.min(100, Number(task.pct) || 0))
     }));
-    const totalWeight = leaves.reduce((sum, leaf)=>sum + leaf.weight, 0) || 1;
-    return {model: copy, cal, leaves, totalWeight};
+    const rawTotal = leaves.reduce((sum, leaf)=>sum + leaf.weight, 0);
+    const totalWeight = rawTotal || 1;
+    return {model: copy, cal, leaves, totalWeight, byWeight, weightTotal: byWeight ? round2(rawTotal) : null};
+  }
+
+  function weightBasis(model){
+    const {byWeight, weightTotal} = prepare(model);
+    return {byWeight, weightTotal};
   }
 
   function overallPct(model){
@@ -107,6 +116,9 @@
       .scv-table td.num{text-align:right;font-family:var(--mono);font-size:11.5px;}
       .scv-table tr.cur td{background:#FFFBEB;}
       .scv-table tr.cur td:first-child{box-shadow:inset 3px 0 0 #F59E0B;}
+      .scv-table tr.sel td{background:#DBEAFE;}
+      .scv-table tr.sel td:first-child{box-shadow:inset 3px 0 0 #2563EB;}
+      .scv-table tbody tr{cursor:pointer;}
       .scv-table input{font:inherit;border:1px solid var(--line);border-radius:5px;padding:4px 6px;box-sizing:border-box;}
       .scv-table input.act{width:72px;text-align:right;font-family:var(--mono);}
       .scv-table input.act:focus,.scv-table input.note:focus{outline:none;border-color:var(--progress);box-shadow:0 0 0 2px rgba(37,99,235,.15);}
@@ -142,6 +154,14 @@
     let weeks = [];
     let dirty = false, serverAvailable = true, lastSaved = null;
     let chart = null, rootRef = null;
+    let selectedWeek = null; // week-end ISO of the row the user last clicked; null = current week
+    let basis = null;        // {byWeight, weightTotal} of the current schedule
+    function weightInfoHtml(){
+      if(!basis) return '';
+      if(!basis.byWeight) return '<span title="ยังไม่ได้กรอก Weight % ใน Gantt">น้ำหนัก: ระยะเวลา (ยังไม่กรอก Weight %)</span>';
+      if(Math.abs(basis.weightTotal - 100) < 0.005) return '<span>น้ำหนัก: <b>Weight %</b> (รวม 100%)</span>';
+      return `<span class="scv-dirty" title="ระบบปรับสัดส่วนให้รวมเป็น 100% อัตโนมัติ">⚠ Weight % ใน Gantt รวม ${basis.weightTotal}% (ปรับสัดส่วนเป็น 100% ให้อัตโนมัติ)</span>`;
+    }
 
     const isGone = () => rootRef && !container.contains(rootRef);
     const valueOf = (key, field) => { const entry = doc.entries[key]; return entry && Number.isFinite(entry[field]) ? entry[field] : null; };
@@ -159,6 +179,7 @@
     function recompute(){
       const keys = Object.keys(doc.entries).filter(key=>!isEmptyEntry(doc.entries[key]));
       weeks = computeWeeks(model, doc.cutoff, keys);
+      basis = weightBasis(model);
       if(!V2) return;
       // Typed Plan/Forecast (cumulative) replace the Gantt-derived values for that week; weekly increments follow the effective values.
       let prevPlan = 0, prevForecast = 0;
@@ -255,6 +276,7 @@
       box.innerHTML = `<span>📁 <b>${esc(model.name || 'Project')}</b></span>
         <span>แผนจาก: <b>${esc(scheduleSource || 'Gantt Chart (MS Project)')}</b>${scheduleSavedAt ? ' · อัปเดต ' + esc(String(scheduleSavedAt).slice(0,16).replace('T',' ')) : ''}</span>
         <span>${weeks.length} สัปดาห์ (${esc(weeks[0] ? weeks[0].from : '-')} → ${esc(weeks.length ? weeks[weeks.length - 1].end : '-')})</span>
+        ${weightInfoHtml()}
         <span class="${dirty ? 'scv-dirty' : ''}">${dirty ? '● ยังไม่ได้บันทึก' : '✓ บันทึกแล้ว' + (lastSaved ? ' ' + esc(String(lastSaved).slice(0,16).replace('T',' ')) : '')}</span>
         ${serverAvailable ? '' : '<span class="scv-dirty">⚠ เชื่อมตาราง project_scurve ไม่ได้ — รัน supabase/project_scurve.sql ใน Supabase (ระหว่างนี้เก็บฉบับร่างในเครื่อง)</span>'}`;
     }
@@ -373,6 +395,19 @@
       const select = container.querySelector('#scvCutoff');
       if(select) select.value = String(doc.cutoff);
       lockCutoff();
+      markSelected();
+    }
+    function targetWeek(){
+      return weeks.find(week=>week.end === selectedWeek) || weeks[currentWeekIndex()];
+    }
+    function markSelected(){
+      const target = targetWeek();
+      container.querySelectorAll('#scvBody tr[data-week]').forEach(tr=>tr.classList.toggle('sel', !!selectedWeek && tr.dataset.week === selectedWeek));
+      const button = container.querySelector('#scvPull');
+      if(button && target){
+        button.textContent = `📥 ดึง % จาก Gantt → W${target.index}`;
+        button.title = `คำนวณ % Overall จาก % Done ของทุก Task ใน Gantt (ถ่วงน้ำหนักด้วย ${basis && basis.byWeight ? 'Weight %' : 'ระยะเวลา'}) แล้วใส่เป็น Actual ของ W${target.index} (${target.from} → ${target.end})\nคลิกแถวในตารางเพื่อเลือกสัปดาห์อื่น (ค่าเริ่มต้น = สัปดาห์ปัจจุบัน)`;
+      }
     }
 
     const FIELD_LABEL = {actual:'Actual', plan:'Plan', forecast:'Forecast'};
@@ -416,7 +451,7 @@
       toast('กลับไปใช้ค่า Plan / Forecast จาก Gantt แล้ว — กด "บันทึก" เพื่อเก็บขึ้นระบบ');
     }
     function pullFromGantt(){
-      const index = currentWeekIndex(), week = weeks[index];
+      const week = targetWeek();
       if(!week) return;
       const value = overallPct(model);
       const existing = actualOf(week.end);
@@ -447,7 +482,7 @@
       container.innerHTML = `<div class="scv-root">
         <div class="scv-toolbar">
           <button class="btn btn-ghost" type="button" id="scvSave" style="background:var(--progress);border-color:var(--progress);color:#fff;">💾 บันทึก</button>
-          <button class="btn btn-ghost" type="button" id="scvPull" title="คำนวณ % Overall จาก % Done ของทุก Task ใน Gantt (ถ่วงน้ำหนักด้วยระยะเวลา) แล้วใส่ในสัปดาห์ปัจจุบัน">📥 ดึง % จาก Gantt → สัปดาห์ปัจจุบัน</button>
+          <button class="btn btn-ghost" type="button" id="scvPull">📥 ดึง % จาก Gantt</button>
           <button class="btn btn-ghost" type="button" id="scvExport">⬆ Export Excel</button>
           <button class="btn btn-ghost" type="button" id="scvToday">📍 ไปสัปดาห์ปัจจุบัน</button>
           <button class="btn btn-ghost" type="button" id="scvReload" title="โหลดแผนจาก Gantt ใหม่">⟳ รีเฟรช</button>
@@ -465,7 +500,7 @@
         </tr></thead><tbody id="scvBody"></tbody></table></div>
         <div class="scv-help">
           <b>วิธีใช้:</b> กรอก <b>Actual สะสม %</b> (Overall progress ณ วันสิ้นสุดสัปดาห์) ในแต่ละสัปดาห์ แล้วกด <kbd>Enter</kbd> เพื่อไปสัปดาห์ถัดไป · เว้นว่างได้ถ้ายังไม่ได้อัปเดต · กด "💾 บันทึก" เพื่อเก็บขึ้นระบบ
-          · <b>Plan</b> คำนวณจากวันที่ Baseline ของ Gantt, <b>Forecast</b> จากวันที่ปัจจุบันใน Gantt — ทั้งสองถ่วงน้ำหนักด้วยระยะเวลา (วันทำงาน) ของแต่ละ Task แบบเดียวกับการรวม % Done ใน Gantt
+          · <b>Plan</b> คำนวณจากวันที่ Baseline ของ Gantt, <b>Forecast</b> จากวันที่ปัจจุบันใน Gantt — ถ่วงน้ำหนักด้วยคอลัมน์ <b>Weight %</b> ใน Gantt (Task ที่ไม่กรอก = 0%; ถ้ายังไม่กรอกเลยจะใช้ระยะเวลาวันทำงานแทน) และภายในแต่ละ Task กระจายเท่ากันทุกวันทำงาน
           · แก้แผน/Baseline ได้ที่เมนู Gantt Chart (MS Project) แล้วกด ⟳ รีเฟรช
           ${V2 ? '· <b>Ver.2:</b> ช่อง Plan / Forecast ที่ว่างจะใช้ค่าจาก Gantt (ตัวเลขจาง) — พิมพ์ค่าสะสม % เพื่อกรอกทับ (ช่องเป็นสีเหลือง) ลบให้ว่างเพื่อกลับไปใช้ค่าจาก Gantt; Plan รายสัปดาห์คำนวณจากค่าที่ใช้จริง' : ''}
         </div>
@@ -503,6 +538,14 @@
         if(isEmptyEntry(entry)) delete doc.entries[key];
         markDirty(); drawInfo();
       });
+      const selectRow = event=>{
+        const tr = event.target.closest('tr[data-week]');
+        if(!tr || tr.dataset.week === selectedWeek) return;
+        selectedWeek = tr.dataset.week;
+        markSelected();
+      };
+      body.addEventListener('click', selectRow);
+      body.addEventListener('focusin', selectRow);
       body.addEventListener('keydown', event=>{
         if(event.key !== 'Enter' && event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
         const input = event.target.closest('input[data-field]');
@@ -547,6 +590,6 @@
     return init();
   }
 
-  root.ProjectSCurve = {render, computeWeeks, overallPct, defaultCutoff};
+  root.ProjectSCurve = {render, computeWeeks, overallPct, defaultCutoff, weightBasis};
   if(typeof module !== 'undefined' && module.exports) module.exports = root.ProjectSCurve;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

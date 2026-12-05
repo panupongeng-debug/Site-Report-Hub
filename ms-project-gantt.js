@@ -307,11 +307,23 @@
       task.finish = e[i] > s[i] ? toIso(cal.dayAt(e[i] - 1)) : task.start;
       task.float = summary ? 0 : lf[i] - earlyFinish[i];
     });
+    // Weight % (share of the whole project, entered on leaf tasks). When any leaf has one, summaries show
+    // the sum of their leaves and roll % Done up by weight; otherwise % Done rolls up by duration as before.
+    const weighted = tasks.some((task, i)=>!isSummary(i) && Number(task.weight) > 0);
     for(let i = n - 1; i >= 0; i--){
-      if(!isSummary(i)) { tasks[i].critical = !loop && tasks[i].float <= 0; continue; }
+      if(!isSummary(i)) {
+        tasks[i].critical = !loop && tasks[i].float <= 0;
+        tasks[i].wsum = Number(tasks[i].weight) > 0 ? Number(tasks[i].weight) : 0;
+        continue;
+      }
       const kids = children[i].map(c=>tasks[c]);
       tasks[i].float = Math.min(...kids.map(k=>k.float));
       tasks[i].critical = kids.some(k=>k.critical);
+      tasks[i].wsum = kids.reduce((sum, k)=>sum + k.wsum, 0);
+      if(weighted && tasks[i].wsum > 0){
+        tasks[i].pct = Math.round(kids.reduce((sum, k)=>sum + k.pct * k.wsum, 0) / tasks[i].wsum);
+        continue;
+      }
       const weight = kids.reduce((sum, k)=>sum + Math.max(1, k.span), 0);
       tasks[i].pct = Math.round(kids.reduce((sum, k)=>sum + k.pct * Math.max(1, k.span), 0) / weight);
     }
@@ -493,6 +505,8 @@
     document.head.appendChild(style);
   }
 
+  const fmtWeight = value => String(Math.round(value * 100) / 100);
+
   const COLUMNS = [
     {key:'row', label:'#', width:38},
     {key:'wbs', label:'WBS', width:58},
@@ -502,6 +516,7 @@
     {key:'finish', label:'Finish', width:92},
     {key:'preds', label:'Predecessors', width:110},
     {key:'pct', label:'% Done', width:62},
+    {key:'weight', label:'Weight %', width:70},
     {key:'float', label:'Float', width:56}
   ];
 
@@ -540,7 +555,7 @@
     }
     function commit(mutator){
       const before = snapshot();
-      try{ mutator(); }catch(error){ model = JSON.parse(before); toast(error.message, true); return false; }
+      try{ mutator(); }catch(error){ model = JSON.parse(before); info = schedule(model); toast(error.message, true); draw(); return false; }
       const result = schedule(model);
       if(result.loop){
         model = JSON.parse(before);
@@ -617,8 +632,12 @@
       parsed.importedAt = new Date().toISOString();
       // Keep the imported dates as the baseline when the file has none, to compare edits against the original plan.
       if(!parsed.tasks.some(task=>task.bStart)) parsed.tasks.forEach(task=>{ task.bStart = task.start; task.bFinish = task.finish; });
+      // MS Project XML has no Weight %; keep the weights already entered for tasks with the same UID.
+      const keptWeights = new Map(model ? model.tasks.filter(task=>Number(task.weight) > 0).map(task=>[task.uid, task.weight]) : []);
+      let kept = 0;
+      parsed.tasks.forEach(task=>{ if(keptWeights.has(task.uid)){ task.weight = keptWeights.get(task.uid); kept++; } });
       loadModel(parsed, {dirty:true});
-      toast('นำเข้า ' + parsed.tasks.length + ' tasks จาก ' + (fileName || 'MS Project XML') + ' แล้ว — กด "บันทึก" เพื่อเก็บขึ้นระบบ');
+      toast('นำเข้า ' + parsed.tasks.length + ' tasks จาก ' + (fileName || 'MS Project XML') + ' แล้ว' + (kept ? ' (คง Weight % เดิมไว้ ' + kept + ' tasks ตาม UID)' : '') + ' — กด "บันทึก" เพื่อเก็บขึ้นระบบ');
     }
     async function loadSampleFile(){
       try{
@@ -804,6 +823,11 @@
         case 'finish': return `<td class="num ${summary || task.milestone ? '' : 'editable'}" data-field="${summary || task.milestone ? '' : 'finish'}">${task.finish}</td>`;
         case 'preds': return `<td class="num editable" data-field="preds" style="text-align:left;">${esc((task.preds || []).map(link=>formatPred(link, rowOf)).filter(Boolean).join(', '))}</td>`;
         case 'pct': return `<td class="num ${summary ? '' : 'editable'}" data-field="${summary ? '' : 'pct'}">${Math.round(task.pct || 0)}%</td>`;
+        case 'weight': {
+          const value = summary ? task.wsum : Number(task.weight) > 0 ? Number(task.weight) : 0;
+          const text = value > 0 ? fmtWeight(value) + '%' : summary ? '' : '–';
+          return `<td class="num ${summary ? '' : 'editable'}" data-field="${summary ? '' : 'weight'}" title="${summary ? 'ผลรวม Weight ของงานย่อย' : 'Weight % ของทั้งโครงการ (ดับเบิลคลิกเพื่อแก้)'}" style="${value > 0 ? '' : 'color:var(--muted);'}">${text}</td>`;
+        }
         case 'float': return `<td class="num" style="${task.float < 0 ? 'color:#B91C1C;font-weight:700;' : ''}">${task.float}</td>`;
       }
       return '<td></td>';
@@ -858,9 +882,14 @@
       if(!box) return;
       const leaves = model.tasks.filter(t=>!t.summary);
       const crit = leaves.filter(t=>t.critical).length;
+      const weightTotal = Math.round(leaves.reduce((sum, t)=>sum + (Number(t.weight) > 0 ? Number(t.weight) : 0), 0) * 100) / 100;
+      const weightNote = weightTotal === 0 ? '<span title="ยังไม่ได้กรอก Weight % — S-Curve ใช้ระยะเวลาของแต่ละ Task เป็นน้ำหนักแทน">Weight: ยังไม่กรอก (ใช้ระยะเวลา)</span>'
+        : Math.abs(weightTotal - 100) < 0.005 ? `<span>Weight รวม <b>${fmtWeight(weightTotal)}%</b> ✓</span>`
+        : `<span class="msg-dirty" title="S-Curve จะปรับสัดส่วนให้รวมเป็น 100% อัตโนมัติ">⚠ Weight รวม ${fmtWeight(weightTotal)}% (ควรเป็น 100%)</span>`;
       box.innerHTML = `<span>📁 <b>${esc(model.name)}</b></span>
         <span>เริ่ม <b>${esc(model.start)}</b> → เสร็จ <b>${esc(info.projectFinish)}</b> (${info.calendar.workdaysBetween(toDayNum(model.start), toDayNum(info.projectFinish))} วันทำงาน)</span>
         <span>${model.tasks.length} tasks · Critical ${crit}</span>
+        ${weightNote}
         <span>ปฏิทิน: ${esc(model.calendar && model.calendar.name || '-')}</span>
         ${model.sourceFile ? `<span>ที่มา: ${esc(model.sourceFile)}</span>` : ''}
         <span class="${dirty ? 'msg-dirty' : ''}">${dirty ? '● ยังไม่ได้บันทึก' : '✓ บันทึกแล้ว' + (lastSaved ? ' ' + esc(String(lastSaved).slice(0,16).replace('T',' ')) : '')}</span>
@@ -907,6 +936,7 @@
         </div>
         <div class="msg-help">
           <b>แก้ไขในตาราง:</b> ดับเบิลคลิกช่อง (หรือ <kbd>F2</kbd> แก้ชื่อ) แล้ว <kbd>Enter</kbd> บันทึก / <kbd>Esc</kbd> ยกเลิก · Predecessors ใช้เลขแถวแบบ MS Project เช่น <kbd>3</kbd>, <kbd>5SS</kbd>, <kbd>7FF+2</kbd>, <kbd>2FS-1d</kbd> · แก้ Start = Start no earlier than
+          · <b>Weight %:</b> ดับเบิลคลิกช่อง Weight % ของ Task ย่อยเพื่อกรอก % ของทั้งโครงการ (เว้นว่าง = 0) หัวข้อรวมแสดงผลรวมให้อัตโนมัติ ทั้งโครงการควรรวมเป็น 100% — ใช้ใน S-Curve และรวม % Done ของหัวข้อ (ถ้ายังไม่กรอกเลยจะใช้ระยะเวลาแทน)
           · <b>Constraint:</b> As late as possible เลื่อน task ให้ช้าที่สุดโดยไม่เลื่อนงานถัดไปหรือวันเสร็จโครงการ; หาก XML มี Constraint ชนิดที่ไม่รองรับ ระบบจะแจ้งและไม่เปลี่ยนค่าเอง
           · <b>บนกราฟ:</b> ลากแท่งเพื่อเลื่อน, ลากขอบขวาเพื่อเปลี่ยนระยะเวลา, ชี้แท่งแล้วลากจุดวงกลมไปยังอีกแท่งเพื่อเชื่อม (ปลาย→ต้น = FS, ต้น→ต้น = SS, ปลาย→ปลาย = FF, ต้น→ปลาย = SF), คลิกเส้นลูกศรเพื่อแก้ชนิด/Lag หรือลบ
           · <kbd>↑</kbd><kbd>↓</kbd> เลือกแถว, <kbd>Insert</kbd> เพิ่ม Task, <kbd>Delete</kbd> ลบ, <kbd>Tab</kbd>/<kbd>Shift+Tab</kbd> ย่อ/ขยายระดับ, <kbd>Ctrl+Z</kbd>/<kbd>Ctrl+Y</kbd>, <kbd>Ctrl</kbd>+ล้อเมาส์ซูม
@@ -950,10 +980,11 @@
       const rowOf = rowOfUid();
       const value = {
         name: task.name, dur: task.milestone ? 0 : task.dur, start: task.start, finish: task.finish, pct: Math.round(task.pct || 0),
+        weight: Number(task.weight) > 0 ? Number(task.weight) : '',
         preds: (task.preds || []).map(link=>formatPred(link, rowOf)).filter(Boolean).join(', ')
       }[field];
-      const type = field === 'start' || field === 'finish' ? 'date' : field === 'dur' || field === 'pct' ? 'number' : 'text';
-      td.innerHTML = `<input type="${type}" value="${esc(String(value))}" ${type === 'number' ? 'min="0"' : ''} ${field === 'pct' ? 'max="100"' : ''}>`;
+      const type = field === 'start' || field === 'finish' ? 'date' : field === 'dur' || field === 'pct' || field === 'weight' ? 'number' : 'text';
+      td.innerHTML = `<input type="${type}" value="${esc(String(value))}" ${type === 'number' ? 'min="0"' : ''} ${field === 'pct' || field === 'weight' ? 'max="100"' : ''} ${field === 'weight' ? 'step="any"' : ''}>`;
       const input = td.querySelector('input');
       editing = {uid, field};
       input.focus();
@@ -995,6 +1026,11 @@
           const pct = Number(raw);
           if(!Number.isFinite(pct) || pct < 0 || pct > 100) throw new Error('% Done ต้องอยู่ระหว่าง 0-100');
           task.pct = pct;
+        }else if(field === 'weight'){
+          const text = String(raw).trim();
+          const weight = text === '' ? 0 : Number(text);
+          if(!Number.isFinite(weight) || weight < 0 || weight > 100) throw new Error('Weight % ต้องอยู่ระหว่าง 0-100 (เว้นว่าง = 0)');
+          if(weight > 0) task.weight = Math.round(weight * 10000) / 10000; else delete task.weight;
         }else if(field === 'preds'){
           const uidOfRow = row => model.tasks[row - 1] ? model.tasks[row - 1].uid : undefined;
           const preds = parsePreds(raw, uidOfRow);
@@ -1086,11 +1122,13 @@
       const xlsx = context.xlsx;
       if(!xlsx){ toast('ไม่พบไลบรารี XLSX', true); return; }
       const rowOf = rowOfUid();
-      const header = ['#','WBS','Task Name','Level','Duration (days)','Start','Finish','Predecessors','% Complete','Total Float','Critical','Baseline Start','Baseline Finish','Notes'];
+      const header = ['#','WBS','Task Name','Level','Duration (days)','Start','Finish','Predecessors','% Complete','Weight %','Total Float','Critical','Baseline Start','Baseline Finish','Notes'];
       const rows = model.tasks.map((task, index)=>[index + 1, task.wbs, '  '.repeat(task.level - 1) + task.name, task.level, task.span, task.start, task.finish,
-        (task.preds || []).map(link=>formatPred(link, rowOf)).filter(Boolean).join(', '), Math.round(task.pct || 0), task.float, task.critical ? 'Yes' : '', task.bStart || '', task.bFinish || '', task.notes || '']);
+        (task.preds || []).map(link=>formatPred(link, rowOf)).filter(Boolean).join(', '), Math.round(task.pct || 0),
+        task.summary ? (task.wsum || '') : (Number(task.weight) > 0 ? Number(task.weight) : ''),
+        task.float, task.critical ? 'Yes' : '', task.bStart || '', task.bFinish || '', task.notes || '']);
       const sheet = xlsx.utils.aoa_to_sheet([header].concat(rows));
-      sheet['!cols'] = [6,10,60,6,10,12,12,18,10,10,8,12,12,30].map(wch=>({wch}));
+      sheet['!cols'] = [6,10,60,6,10,12,12,18,10,10,10,8,12,12,30].map(wch=>({wch}));
       const book = xlsx.utils.book_new();
       xlsx.utils.book_append_sheet(book, sheet, 'Schedule');
       xlsx.writeFile(book, (model.name || 'schedule').replace(/[\\/:*?"<>|]+/g, '_') + '.xlsx');

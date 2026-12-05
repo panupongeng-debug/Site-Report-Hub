@@ -141,10 +141,10 @@
       let html = `<div class="dash-section">
         <h2>📐 Engineering Document Status Ver.2</h2>
         <div class="db-toolbar">
-          <button type="button" class="btn ${!isPm?'btn-primary':'btn-ghost'}" id="ed2Main">Dashboard หลัก</button>
+          <button type="button" class="btn ${!isPm?'btn-primary':'btn-ghost'}" id="ed2Main">Discipline Dashboard</button>
           <button type="button" class="btn ${isPm?'btn-primary':'btn-ghost'}" id="ed2Pm">Dashboard PM</button>
           <label>วันที่อ้างอิง <input id="ed2Date" type="date" value="${esc(referenceDate)}"></label>
-          <label class="btn btn-ghost ed2-import">เลือกไฟล์ Summary Eng<input id="ed2File" type="file" accept=".xlsx,.xls" ${busy?'disabled':''} hidden></label>
+          <label class="btn btn-ghost ed2-import">Select data file for upload<input id="ed2File" type="file" accept=".xlsx,.xls" ${busy?'disabled':''} hidden></label>
           <button type="button" class="btn btn-primary ed2-import" id="ed2Save" ${!selected || busy?'disabled':''}>${busy?'กำลังบันทึก...':'ยืนยันนำเข้า'}</button>
         </div>
         <div class="dash-note">${payload ? `ข้อมูลล่าสุด: ${cell(fileName)} · นำเข้า ${cell(importedAt)} · วันที่อ้างอิงใช้คำนวณเฉพาะหน้าจอ` : 'ยังไม่มีข้อมูล กรุณานำเข้าไฟล์ Summary Eng'}${selected ? ` · เตรียมนำเข้า ${cell(selectedName)} (${selected.progress.length} เอกสาร)` : ''}</div>

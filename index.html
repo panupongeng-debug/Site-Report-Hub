@@ -821,6 +821,10 @@
       <div class="sidebar-group-label">📊 Dashboard</div>
       <div id="navDashboards"></div>
     </div>
+    <div class="sidebar-group">
+      <div class="sidebar-group-label">🚧 under development</div>
+      <div id="navUnderDevelopment"></div>
+    </div>
   </aside>
   <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 
@@ -12428,9 +12432,12 @@
     return `<button class="nav-btn ${m.id===activeModule.id?'active':''}" data-id="${m.id}" title="${escapeHtml(m.label)}"><span class="ic">${m.icon}</span><span class="lbl">${escapeHtml(m.label)}</span></button>`;
   }
   function renderModuleRow(){
+    const underDevelopmentIds = new Set(['dash_schedule', 'progress_data_table', 'engdoc_status']);
+    const dashboards = allDashboards();
     $('#navReports').innerHTML = MODULES.map(navBtnHtml).join('') + CUSTOM_REPORTS.map(navBtnHtml).join('');
-    $('#navDatabase').innerHTML = DATABASE_REPORTS.map(navBtnHtml).join('');
-    $('#navDashboards').innerHTML = allDashboards().map(navBtnHtml).join('');
+    $('#navDatabase').innerHTML = DATABASE_REPORTS.filter(m=>!underDevelopmentIds.has(m.id)).map(navBtnHtml).join('');
+    $('#navDashboards').innerHTML = dashboards.filter(m=>!underDevelopmentIds.has(m.id)).map(navBtnHtml).join('');
+    $('#navUnderDevelopment').innerHTML = dashboards.concat(DATABASE_REPORTS).filter(m=>underDevelopmentIds.has(m.id)).map(navBtnHtml).join('');
     $$('.nav-btn').forEach(btn => btn.addEventListener('click', ()=>{
       switchModule(btn.dataset.id);
       if(window.innerWidth <= 760) setSidebarCollapsed(true);

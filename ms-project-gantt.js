@@ -420,6 +420,7 @@
   const STORAGE_TABLE = 'ms_project_schedules';
   const SCHEDULE_ID = 'main';
   const DRAFT_KEY = 'srh_msp_gantt_draft';
+  const COLS_KEY = 'srh_msp_gantt_cols';
   const ROW_H = 30;
   const HEAD_H = 50;
   const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -444,7 +445,13 @@
       .msg-splitter:hover{background:var(--progress);}
       .msg-right{flex:1 1 auto;overflow:auto;position:relative;}
       .msg-table{border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:12px;}
-      .msg-table th{position:sticky;top:0;z-index:3;height:${HEAD_H}px;background:#EEF2F7;border-bottom:1px solid var(--line);border-right:1px solid var(--line);font-size:11px;font-weight:800;color:var(--charcoal);text-align:left;padding:0 6px;white-space:nowrap;}
+      .msg-table th{position:sticky;top:0;z-index:3;height:${HEAD_H}px;background:#EEF2F7;border-bottom:1px solid var(--line);border-right:1px solid var(--line);font-size:11px;font-weight:800;color:var(--charcoal);text-align:left;padding:3px 6px;white-space:nowrap;vertical-align:top;overflow:hidden;}
+      .msg-th-lbl{height:18px;line-height:18px;overflow:hidden;text-overflow:ellipsis;}
+      .msg-table th input.msg-filter{display:block;width:100%;height:21px;margin-top:2px;font:inherit;font-size:10.5px;font-weight:500;border:1px solid #D5DCE5;border-radius:4px;padding:0 4px;background:#fff;box-sizing:border-box;}
+      .msg-table th input.msg-filter:focus{outline:none;border-color:var(--progress);}
+      .msg-table th input.msg-filter.on{border-color:#F59E0B;background:#FFFBEB;font-weight:700;}
+      .msg-col-rs{position:absolute;top:0;right:0;width:6px;height:100%;cursor:col-resize;z-index:4;}
+      .msg-col-rs:hover,.msg-col-rs.drag{background:var(--progress);opacity:.5;}
       .msg-table td{height:${ROW_H}px;max-height:${ROW_H}px;border-bottom:1px solid #EEF1F4;border-right:1px solid #EEF1F4;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:default;}
       .msg-table td.num{text-align:right;font-family:var(--mono);font-size:11px;}
       .msg-table td.rowno{color:var(--muted);background:#F8FAFC;text-align:center;}
@@ -537,7 +544,12 @@
     let ppd = SCALES.week;
     let showCritical = true;
     let showBaseline = true;
-    let leftWidth = COLUMNS.reduce((sum, c)=>sum + c.width, 0);
+    let colWidths = {};
+    try{ colWidths = JSON.parse(localStorage.getItem(COLS_KEY) || '{}') || {}; }catch(e){}
+    const widthOf = column => Math.max(30, Number(colWidths[column.key]) || column.width);
+    const tableWidth = () => COLUMNS.reduce((sum, c)=>sum + widthOf(c), 0);
+    let filters = {};
+    let leftWidth = tableWidth();
     let undoStack = [], redoStack = [];
     let editing = null;
     let destroyed = false;
@@ -650,8 +662,48 @@
     }
 
     // ---------- helpers ----------
+    // Plain text of a column as shown in the table, used by the header filters.
+    function cellText(task, key, rowOf){
+      switch(key){
+        case 'wbs': return task.wbs || '';
+        case 'name': return task.name || '';
+        case 'dur': return String(task.span);
+        case 'start': return task.start || '';
+        case 'finish': return task.finish || '';
+        case 'preds': return (task.preds || []).map(link=>formatPred(link, rowOf)).filter(Boolean).join(', ');
+        case 'pct': return String(Math.round(task.pct || 0));
+        case 'weight': return String(task.summary ? (task.wsum || 0) : (Number(task.weight) > 0 ? Number(task.weight) : 0));
+        case 'float': return String(task.float);
+      }
+      return '';
+    }
+    // Filter syntax: text = contains (case-insensitive); on number/date columns also >, <, >=, <=, = (e.g. ">0", "<=2027-06-30").
+    function matchesFilter(text, filter){
+      const op = /^(>=|<=|>|<|=)\s*(.+)$/.exec(filter);
+      if(op){
+        const rhs = op[2].trim();
+        const bothNumbers = text !== '' && Number.isFinite(Number(text)) && Number.isFinite(Number(rhs));
+        const a = bothNumbers ? Number(text) : text, b = bothNumbers ? Number(rhs) : rhs;
+        return op[1] === '>' ? a > b : op[1] === '<' ? a < b : op[1] === '>=' ? a >= b : op[1] === '<=' ? a <= b : a == b;
+      }
+      return text.toLowerCase().includes(filter.toLowerCase());
+    }
+    const activeFilters = () => Object.entries(filters).map(([key, value])=>[key, String(value || '').trim()]).filter(([, value])=>value);
     const visibleRows = () => {
       if(!model) return [];
+      const active = activeFilters();
+      if(active.length){
+        // Matching tasks plus their summary ancestors (for context); collapse is ignored while filtering.
+        const rowOf = rowOfUid();
+        const keep = new Set();
+        const stack = [];
+        model.tasks.forEach((task, index)=>{
+          while(stack.length && model.tasks[stack[stack.length - 1]].level >= task.level) stack.pop();
+          if(active.every(([key, value])=>matchesFilter(cellText(task, key, rowOf), value))){ keep.add(index); stack.forEach(i=>keep.add(i)); }
+          stack.push(index);
+        });
+        return [...keep].sort((a, b)=>a - b);
+      }
       const out = [];
       let hideBelow = Infinity;
       model.tasks.forEach((task, index)=>{
@@ -838,8 +890,9 @@
       if(!left) return;
       const rowOf = rowOfUid();
       const rows = visibleRows();
-      const html = `<table class="msg-table" style="width:${COLUMNS.reduce((s, c)=>s + c.width, 0)}px;"><colgroup>${COLUMNS.map(c=>`<col style="width:${c.width}px">`).join('')}</colgroup>
-        <thead><tr>${COLUMNS.map(c=>`<th>${c.label}</th>`).join('')}</tr></thead>
+      const html = `<table class="msg-table" style="width:${tableWidth()}px;"><colgroup>${COLUMNS.map(c=>`<col data-col="${c.key}" style="width:${widthOf(c)}px">`).join('')}</colgroup>
+        <thead><tr>${COLUMNS.map(c=>`<th data-col="${c.key}"><div class="msg-th-lbl" title="${esc(c.label)}">${c.label}</div>${c.key === 'row' ? '' :
+          `<input class="msg-filter ${filters[c.key] ? 'on' : ''}" data-filter="${c.key}" value="${esc(filters[c.key] || '')}" placeholder="กรอง" title="พิมพ์เพื่อกรอง (มีคำนี้) · คอลัมน์ตัวเลข/วันที่ใช้ >, <, >=, <=, = ได้ เช่น >0 หรือ <=2027-06-30">`}<span class="msg-col-rs" data-rs="${c.key}" title="ลากเพื่อปรับความกว้าง · ดับเบิลคลิกเพื่อคืนค่าเดิม"></span></th>`).join('')}</tr></thead>
         <tbody>${rows.map(index=>{
           const task = model.tasks[index];
           const cls = [task.summary ? 'sum' : '', selected.has(task.uid) ? 'sel' : '', showCritical && task.critical && !task.summary ? 'crit' : ''].join(' ');
@@ -889,6 +942,7 @@
       box.innerHTML = `<span>📁 <b>${esc(model.name)}</b></span>
         <span>เริ่ม <b>${esc(model.start)}</b> → เสร็จ <b>${esc(info.projectFinish)}</b> (${info.calendar.workdaysBetween(toDayNum(model.start), toDayNum(info.projectFinish))} วันทำงาน)</span>
         <span>${model.tasks.length} tasks · Critical ${crit}</span>
+        ${activeFilters().length ? `<span class="msg-dirty">🔎 กรองอยู่: แสดง ${visibleRows().length} / ${model.tasks.length} แถว</span>` : ''}
         ${weightNote}
         <span>ปฏิทิน: ${esc(model.calendar && model.calendar.name || '-')}</span>
         ${model.sourceFile ? `<span>ที่มา: ${esc(model.sourceFile)}</span>` : ''}
@@ -926,6 +980,7 @@
           <button class="btn btn-ghost" type="button" data-act="saveBaseline" title="ใช้วันที่ปัจจุบันเป็น Baseline">Set baseline</button>
           <button class="btn btn-ghost" type="button" data-act="expand">▾ All</button>
           <button class="btn btn-ghost" type="button" data-act="collapse">▸ All</button>
+          <button class="btn btn-ghost" type="button" data-act="clearFilter" title="ล้างตัวกรองทุกคอลัมน์">✕ ล้าง Filter</button>
         </div>
         <div class="msg-info" id="msgInfo"></div>
         <div class="msg-props" id="msgProps"></div>
@@ -936,6 +991,7 @@
         </div>
         <div class="msg-help">
           <b>แก้ไขในตาราง:</b> ดับเบิลคลิกช่อง (หรือ <kbd>F2</kbd> แก้ชื่อ) แล้ว <kbd>Enter</kbd> บันทึก / <kbd>Esc</kbd> ยกเลิก · Predecessors ใช้เลขแถวแบบ MS Project เช่น <kbd>3</kbd>, <kbd>5SS</kbd>, <kbd>7FF+2</kbd>, <kbd>2FS-1d</kbd> · แก้ Start = Start no earlier than
+          · <b>หัวตาราง:</b> พิมพ์ในช่อง "กรอง" ใต้ชื่อคอลัมน์เพื่อกรอง (คอลัมน์ตัวเลข/วันที่ใช้ <kbd>&gt;0</kbd>, <kbd>&lt;=2027-06-30</kbd> ได้; <kbd>Esc</kbd> ล้างช่อง) แสดง Task ที่ตรงพร้อมหัวข้อแม่ · ลากขอบขวาของหัวคอลัมน์เพื่อขยาย/ลดความกว้าง ดับเบิลคลิกขอบเพื่อคืนค่าเดิม
           · <b>Weight %:</b> ดับเบิลคลิกช่อง Weight % ของ Task ย่อยเพื่อกรอก % ของทั้งโครงการ (เว้นว่าง = 0) หัวข้อรวมแสดงผลรวมให้อัตโนมัติ ทั้งโครงการควรรวมเป็น 100% — ใช้ใน S-Curve และรวม % Done ของหัวข้อ (ถ้ายังไม่กรอกเลยจะใช้ระยะเวลาแทน)
           · <b>Constraint:</b> As late as possible เลื่อน task ให้ช้าที่สุดโดยไม่เลื่อนงานถัดไปหรือวันเสร็จโครงการ; หาก XML มี Constraint ชนิดที่ไม่รองรับ ระบบจะแจ้งและไม่เปลี่ยนค่าเอง
           · <b>บนกราฟ:</b> ลากแท่งเพื่อเลื่อน, ลากขอบขวาเพื่อเปลี่ยนระยะเวลา, ชี้แท่งแล้วลากจุดวงกลมไปยังอีกแท่งเพื่อเชื่อม (ปลาย→ต้น = FS, ต้น→ต้น = SS, ปลาย→ปลาย = FF, ต้น→ปลาย = SF), คลิกเส้นลูกศรเพื่อแก้ชนิด/Lag หรือลบ
@@ -965,6 +1021,7 @@
       container.querySelector('[data-act="baseline"]').classList.toggle('on', showBaseline);
       container.querySelector('[data-act="undo"]').disabled = !undoStack.length;
       container.querySelector('[data-act="redo"]').disabled = !redoStack.length;
+      container.querySelector('[data-act="clearFilter"]').disabled = !activeFilters().length;
       drawInfo();
       drawProps();
       drawTable();
@@ -1324,7 +1381,7 @@
       });
 
       left.addEventListener('click', event=>{
-        if(!model) return;
+        if(!model || event.target.closest('thead')) return;
         const fold = event.target.closest('[data-fold]');
         if(fold){
           const task = model.tasks[taskIndex(Number(fold.dataset.fold))];
@@ -1336,9 +1393,60 @@
         rootEl.focus({preventScroll:true});
       });
       left.addEventListener('dblclick', event=>{
+        const handle = event.target.closest('[data-rs]');
+        if(handle){
+          delete colWidths[handle.dataset.rs];
+          try{ localStorage.setItem(COLS_KEY, JSON.stringify(colWidths)); }catch(e){}
+          draw(); return;
+        }
         const td = event.target.closest('td[data-field]');
         const tr = event.target.closest('tr[data-uid]');
         if(td && tr && td.dataset.field && model) startEdit(Number(tr.dataset.uid), td.dataset.field);
+      });
+
+      // Header filters: the table is re-rendered on each keystroke, so focus and caret are restored afterwards.
+      left.addEventListener('input', event=>{
+        const input = event.target.closest('input[data-filter]');
+        if(!input || !model) return;
+        const key = input.dataset.filter, caret = input.selectionStart;
+        filters[key] = input.value;
+        draw();
+        const again = left.querySelector(`input[data-filter="${key}"]`);
+        if(again){ again.focus({preventScroll:true}); try{ again.setSelectionRange(caret, caret); }catch(e){} }
+      });
+      left.addEventListener('keydown', event=>{
+        const input = event.target.closest('input[data-filter]');
+        if(input && event.key === 'Escape' && input.value){
+          event.preventDefault();
+          input.value = ''; input.dispatchEvent(new Event('input', {bubbles:true}));
+        }
+      });
+
+      // Column resize: drag the right edge of a header cell; widths persist per browser.
+      left.addEventListener('pointerdown', event=>{
+        const handle = event.target.closest('[data-rs]');
+        if(!handle) return;
+        event.preventDefault();
+        const key = handle.dataset.rs;
+        const column = COLUMNS.find(c=>c.key === key);
+        const col = left.querySelector(`col[data-col="${key}"]`);
+        const table = left.querySelector('table.msg-table');
+        const startX = event.clientX, startW = widthOf(column);
+        handle.classList.add('drag');
+        handle.setPointerCapture(event.pointerId);
+        const move = ev=>{
+          colWidths[key] = Math.max(30, Math.round(startW + ev.clientX - startX));
+          col.style.width = colWidths[key] + 'px';
+          table.style.width = tableWidth() + 'px';
+        };
+        const up = ()=>{
+          handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up);
+          handle.classList.remove('drag');
+          try{ localStorage.setItem(COLS_KEY, JSON.stringify(colWidths)); }catch(e){}
+        };
+        handle.addEventListener('pointermove', move);
+        handle.addEventListener('pointerup', up);
+        handle.addEventListener('pointercancel', up);
       });
 
       container.querySelector('#msgFile').addEventListener('change', async event=>{
@@ -1385,6 +1493,7 @@
         else if(act === 'baseline'){ showBaseline = !showBaseline; draw(); }
         else if(act === 'saveBaseline') setBaseline();
         else if(act === 'expand' || act === 'collapse'){ model.tasks.forEach(task=>{ if(task.summary) task.collapsed = act === 'collapse'; }); draw(); }
+        else if(act === 'clearFilter'){ filters = {}; draw(); }
       });
 
       rootEl.addEventListener('keydown', event=>{

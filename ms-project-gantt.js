@@ -1331,14 +1331,22 @@
       const today = toDayNum(todayIso);
       const todayLine = today > from && today < to ? `<i class="t" style="left:${pos(today)}"></i>` : '';
       const rowOf = rowOfUid();
+      // Task name next to the bar like on screen; near the right edge it goes to the left of the bar so it isn't cut off.
+      const label = (task, s, f)=>{
+        if(task.summary) return '';
+        const text = esc(task.name) + (task.milestone ? ' ' + esc(task.start.slice(5)) : '');
+        return (f - from) / span > 0.72
+          ? `<span class="lb lt" style="right:calc(100% - ${pos(s)} + ${task.milestone ? 8 : 3}px)">${text}</span>`
+          : `<span class="lb" style="left:calc(${pos(f)} + ${task.milestone ? 8 : 3}px)">${text}</span>`;
+      };
       const bar = task=>{
         const s = toDayNum(task.start), f = toDayNum(task.finish) + 1;
         const crit = showCritical && task.critical ? ' crit' : '';
         const base = showBaseline && isIsoDate(task.bStart) && isIsoDate(task.bFinish)
           ? `<i class="b" style="left:${pos(toDayNum(task.bStart))};width:calc(${pos(toDayNum(task.bFinish) + 1)} - ${pos(toDayNum(task.bStart))})"></i>` : '';
         if(task.summary) return base + `<i class="s${crit}" style="left:${pos(s)};width:calc(${pos(f)} - ${pos(s)})"></i>`;
-        if(task.milestone) return base + `<i class="m${crit}" style="left:${pos(s)}"></i><span class="ml" style="left:${pos(s)}">${esc(task.start.slice(5))}</span>`;
-        return base + `<i class="r${crit}" style="left:${pos(s)};width:calc(${pos(f)} - ${pos(s)})"><i class="p" style="width:${Math.round(task.pct || 0)}%"></i></i>`;
+        if(task.milestone) return base + `<i class="m${crit}" style="left:${pos(s)}"></i>` + label(task, s, s);
+        return base + `<i class="r${crit}" style="left:${pos(s)};width:calc(${pos(f)} - ${pos(s)})"><i class="p" style="width:${Math.round(task.pct || 0)}%"></i></i>` + label(task, s, f);
       };
       const weightCell = task=>{ const v = task.summary ? task.wsum : Number(task.weight) || 0; return v > 0 ? fmtWeight(v) + '%' : ''; };
       const body = tasks.map(task=>`<tr class="${task.summary ? 'sum' : ''}${showCritical && task.critical && !task.summary ? ' cr' : ''}">
@@ -1366,7 +1374,7 @@
         i.p{position:absolute;left:0;top:3px;height:2px;background:rgba(0,0,0,.5);}
         i.s{top:5px;height:5px;background:#1E2A3E;z-index:2;} i.s.crit{background:#991B1B;}
         i.m{top:3px;width:9px;height:9px;margin-left:-4px;background:#7C3AED;transform:rotate(45deg);z-index:2;} i.m.crit{background:#DC2626;}
-        span.ml{position:absolute;top:2px;margin-left:8px;font-size:8px;color:#555;}
+        span.lb{position:absolute;top:1px;font-size:8.5px;line-height:14px;color:#1E2A3E;white-space:nowrap;z-index:3;} span.lb.lt{text-align:right;}
         i.b{top:13px;height:2px;background:#9CA3AF;z-index:1;}`;
       printDocument(model.name + ' - Gantt', html, css, context.paper || 'A3');
     }

@@ -412,7 +412,35 @@
     return xml;
   }
 
-  const core = {parseMsProjectXml, schedule, makeCalendar, parsePreds, formatPred, toMsProjectXml, toDayNum, toIso, isIsoDate, LINK_TYPES};
+  // Print an HTML document through a hidden iframe (no popup blocker); used by the Gantt and S-Curve pages.
+  function printDocument(title, bodyHtml, extraCss, paper){
+    if(typeof document === 'undefined') return;
+    const frame = document.createElement('iframe');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;';
+    document.body.appendChild(frame);
+    const doc = frame.contentDocument;
+    doc.open();
+    doc.write(`<!doctype html><html><head><meta charset="utf-8"><title>${encodeXml(title)}</title><style>
+      @page{size:${paper || 'A3'} landscape;margin:8mm;}
+      *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+      body{margin:0;font-family:Inter,Sarabun,Tahoma,sans-serif;color:#1E2A3E;font-size:10px;}
+      h1{font-size:15px;margin:0 0 3px;} .meta{color:#555;margin-bottom:6px;display:flex;flex-wrap:wrap;gap:4px 14px;}
+      table{border-collapse:collapse;width:100%;font-size:inherit;} thead{display:table-header-group;} tr{page-break-inside:avoid;break-inside:avoid;}
+      th{background:#EEF2F7;font-weight:800;text-align:left;border:1px solid #CBD5E1;padding:3px 4px;}
+      td{border:1px solid #E2E8F0;padding:2px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+      ${extraCss || ''}
+    </style></head><body>${bodyHtml}</body></html>`);
+    doc.close();
+    const run = ()=>{
+      try{ frame.contentWindow.focus(); frame.contentWindow.print(); }finally{ setTimeout(()=>frame.remove(), 1000); }
+    };
+    // Let images (S-Curve chart) decode before printing.
+    const images = [...doc.images];
+    Promise.all(images.map(img=>img.complete ? null : new Promise(resolve=>{ img.onload = img.onerror = resolve; }))).then(()=>setTimeout(run, 50));
+  }
+
+  const core = {parseMsProjectXml, schedule, makeCalendar, parsePreds, formatPred, toMsProjectXml, toDayNum, toIso, isIsoDate, LINK_TYPES, printDocument};
 
   // ===================================================================================
   // UI: editable Gantt (task table + time-scaled chart).
@@ -999,6 +1027,7 @@
           <button class="btn btn-ghost" type="button" id="msgSave" data-act="save" style="background:var(--progress);border-color:var(--progress);color:#fff;">💾 บันทึก</button>
           <button class="btn btn-ghost" type="button" data-act="exportXml" title="ส่งออกกลับไปเปิดใน MS Project">⬆ Export MS Project</button>
           <button class="btn btn-ghost" type="button" data-act="exportXlsx">⬆ Export Excel</button>
+          <button class="btn btn-ghost" type="button" data-act="print" title="พิมพ์ตาราง + กราฟ Gantt (A3 แนวนอน) ตามที่กรอง/เรียง/ย่อหัวข้ออยู่">🖨 พิมพ์</button>
           <span class="sep"></span>
           <button class="btn btn-ghost" type="button" data-act="undo" title="Ctrl+Z">↶</button>
           <button class="btn btn-ghost" type="button" data-act="redo" title="Ctrl+Y">↷</button>
@@ -1256,6 +1285,67 @@
       a.download = (model.name || 'schedule').replace(/[\\/:*?"<>|]+/g, '_') + ' - edited.xml';
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
+    }
+    // Print: one row per task (table columns + a bar cell scaled to the project range), so rows never
+    // misalign across page breaks; respects the current filter, sort and collapsed groups.
+    function printGantt(){
+      const rows = visibleRows();
+      if(!rows.length){ toast('ไม่มีแถวให้พิมพ์', true); return; }
+      const tasks = rows.map(index=>model.tasks[index]);
+      const days = tasks.flatMap(t=>[t.start, t.finish].concat(showBaseline ? [t.bStart, t.bFinish] : [])).filter(isIsoDate).map(toDayNum);
+      const from = Math.min(...days) - 3, to = Math.max(...days) + 4, span = to - from;
+      const pos = day => (100 * (day - from) / span).toFixed(3) + '%';
+      const months = [];
+      for(let d = new Date(from * DAY_MS); ; d.setUTCMonth(d.getUTCMonth() + 1, 1)){
+        const day = Math.max(from, Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / DAY_MS));
+        if(day >= to) break;
+        months.push({day, label: MONTHS[d.getUTCMonth()] + ' ' + String(d.getUTCFullYear()).slice(2)});
+      }
+      // Skip the label of a partial first month that is too narrow to read.
+      const labels = months.filter((m, i)=>((months[i + 1] ? months[i + 1].day : to) - m.day) >= Math.max(10, span * 0.025));
+      const grid = months.map(m=>`<i class="g" style="left:${pos(m.day)}"></i>`).join('');
+      const todayIso = context.todayISO ? context.todayISO() : toIso(Math.floor(Date.now() / DAY_MS));
+      const today = toDayNum(todayIso);
+      const todayLine = today > from && today < to ? `<i class="t" style="left:${pos(today)}"></i>` : '';
+      const rowOf = rowOfUid();
+      const bar = task=>{
+        const s = toDayNum(task.start), f = toDayNum(task.finish) + 1;
+        const crit = showCritical && task.critical ? ' crit' : '';
+        const base = showBaseline && isIsoDate(task.bStart) && isIsoDate(task.bFinish)
+          ? `<i class="b" style="left:${pos(toDayNum(task.bStart))};width:calc(${pos(toDayNum(task.bFinish) + 1)} - ${pos(toDayNum(task.bStart))})"></i>` : '';
+        if(task.summary) return base + `<i class="s${crit}" style="left:${pos(s)};width:calc(${pos(f)} - ${pos(s)})"></i>`;
+        if(task.milestone) return base + `<i class="m${crit}" style="left:${pos(s)}"></i><span class="ml" style="left:${pos(s)}">${esc(task.start.slice(5))}</span>`;
+        return base + `<i class="r${crit}" style="left:${pos(s)};width:calc(${pos(f)} - ${pos(s)})"><i class="p" style="width:${Math.round(task.pct || 0)}%"></i></i>`;
+      };
+      const weightCell = task=>{ const v = task.summary ? task.wsum : Number(task.weight) || 0; return v > 0 ? fmtWeight(v) + '%' : ''; };
+      const body = tasks.map(task=>`<tr class="${task.summary ? 'sum' : ''}${showCritical && task.critical && !task.summary ? ' cr' : ''}">
+        <td class="n">${rowOf(task.uid)}</td><td>${esc(task.wbs)}</td>
+        <td class="nm" style="padding-left:${4 + (task.level - 1) * 10}px" title="${esc(task.name)}">${!task.summary && task.milestone ? '◆ ' : ''}${esc(task.name)}</td>
+        <td class="n">${task.span}</td><td>${task.start}</td><td>${task.finish}</td>
+        <td class="n">${Math.round(task.pct || 0)}%</td><td class="n">${weightCell(task)}</td>
+        <td class="c">${grid}${todayLine}${bar(task)}</td></tr>`).join('');
+      const filtered = activeFilters().length ? ` · กรองอยู่ (${rows.length}/${model.tasks.length} แถว)` : '';
+      const sorted = sortState ? ` · เรียงตาม ${(COLUMNS.find(c=>c.key === sortState.key) || {}).label} ${sortState.dir > 0 ? '▲' : '▼'}` : '';
+      const html = `<h1>📊 ${esc(model.name)}</h1>
+        <div class="meta"><span>เริ่ม <b>${esc(model.start)}</b> → เสร็จ <b>${esc(info.projectFinish)}</b></span><span>${esc(model.sourceFile || '')}</span>
+        <span>พิมพ์เมื่อ ${esc(todayIso)}${userName() ? ' โดย ' + esc(userName()) : ''}${filtered}${sorted}</span>
+        <span>■ <span style="color:#3B82F6">งาน</span> ■ <span style="color:#EF4444">Critical</span> ■ <span style="color:#1E2A3E">หัวข้อรวม</span> ◆ <span style="color:#7C3AED">Milestone</span>${showBaseline ? ' ▬ <span style="color:#9CA3AF">Baseline</span>' : ''} ┆ <span style="color:#DC2626">วันนี้</span></span></div>
+        <table><colgroup><col style="width:30px"><col style="width:48px"><col style="width:240px"><col style="width:40px"><col style="width:74px"><col style="width:74px"><col style="width:40px"><col style="width:48px"><col></colgroup>
+        <thead><tr><th>#</th><th>WBS</th><th>Task Name</th><th>วัน</th><th>Start</th><th>Finish</th><th>%</th><th>Weight</th>
+        <th class="c hd">${labels.map(m=>`<span style="left:${pos(m.day)}">${m.label}</span>`).join('')}${grid}</th></tr></thead><tbody>${body}</tbody></table>`;
+      const css = `
+        table{table-layout:fixed;} td{height:17px;} td.n{text-align:right;} tr.sum td{font-weight:700;background:#F8FAFC;} tr.cr td.nm{color:#B91C1C;}
+        td.c,th.c{position:relative;padding:0;overflow:hidden;} th.hd{height:18px;}
+        th.hd span{position:absolute;top:3px;padding-left:2px;font-size:9px;font-weight:700;white-space:nowrap;}
+        i{position:absolute;display:block;}
+        i.g{top:0;bottom:0;border-left:1px solid #E5E7EB;} i.t{top:0;bottom:0;border-left:1.5px dashed #DC2626;z-index:3;}
+        i.r{top:3px;height:9px;background:#3B82F6;border:1px solid #1D4ED8;border-radius:2px;min-width:2px;z-index:2;} i.r.crit{background:#EF4444;border-color:#B91C1C;}
+        i.p{position:absolute;left:0;top:3px;height:2px;background:rgba(0,0,0,.5);}
+        i.s{top:5px;height:5px;background:#1E2A3E;z-index:2;} i.s.crit{background:#991B1B;}
+        i.m{top:3px;width:9px;height:9px;margin-left:-4px;background:#7C3AED;transform:rotate(45deg);z-index:2;} i.m.crit{background:#DC2626;}
+        span.ml{position:absolute;top:2px;margin-left:8px;font-size:8px;color:#555;}
+        i.b{top:13px;height:2px;background:#9CA3AF;z-index:1;}`;
+      printDocument(model.name + ' - Gantt', html, css, context.paper || 'A3');
     }
     function exportXlsx(){
       const xlsx = context.xlsx;
@@ -1564,6 +1654,7 @@
         if(act === 'save') save();
         else if(act === 'exportXml') exportXml();
         else if(act === 'exportXlsx') exportXlsx();
+        else if(act === 'print') printGantt();
         else if(act === 'undo') undo();
         else if(act === 'redo') redo();
         else if(act === 'addTask') addTask(false);

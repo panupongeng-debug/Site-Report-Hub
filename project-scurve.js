@@ -461,6 +461,42 @@
       if(input){ input.scrollIntoView({block:'center'}); input.focus(); }
       toast(`ใส่ Actual W${week.index} = ${value}% (จาก % Done ใน Gantt) — กด "บันทึก" เพื่อเก็บขึ้นระบบ`);
     }
+    function printScurve(){
+      const rows = derived();
+      const canvas = container.querySelector('#scvCanvas');
+      let image = '';
+      if(canvas && chart){
+        // Render once at higher pixel density so the chart stays sharp on paper.
+        const ratio = chart.options.devicePixelRatio;
+        chart.options.devicePixelRatio = 3; chart.resize();
+        image = canvas.toDataURL('image/png');
+        chart.options.devicePixelRatio = ratio; chart.resize();
+      }
+      const kpis = container.querySelector('#scvKpis');
+      const kpiHtml = kpis ? [...kpis.querySelectorAll('.scv-kpi')].map(k=>`<div class="k"><b>${k.querySelector('.v').innerHTML}</b><span>${esc(k.querySelector('.l').innerText)}</span></div>`).join('') : '';
+      const current = currentWeekIndex();
+      const body = weeks.map((week, i)=>{
+        const row = rows[i], note = (doc.entries[week.end] && doc.entries[week.end].note) || '';
+        const mark = field => V2 && week[field + 'Manual'] ? ' *' : '';
+        return `<tr class="${i === current ? 'cur' : ''}"><td>W${week.index}</td><td>${esc(week.from)} → ${esc(week.end)}</td>
+          <td class="n">${fmt(week.planWeek)}</td><td class="n pl">${fmt(week.plan)}${mark('plan')}</td><td class="n fc">${fmt(week.forecast)}${mark('forecast')}</td>
+          <td class="n ac">${fmt(row.actual)}</td><td class="n">${fmt(row.actualWeek)}</td><td class="n">${row.variance === null ? '' : (row.variance > 0 ? '+' : '') + row.variance.toFixed(2)}</td>
+          <td class="nt">${esc(note)}</td></tr>`;
+      }).join('');
+      const html = `<h1>📈 S-Curve (Overall Progress)${V2 ? ' Ver.2' : ''} — ${esc(model.name || 'Project')}</h1>
+        <div class="meta"><span>แผนจาก ${esc(scheduleSource || 'Gantt Chart (MS Project)')}</span><span>${weeks.length} สัปดาห์ (${esc(weeks[0] ? weeks[0].from : '-')} → ${esc(weeks.length ? weeks[weeks.length - 1].end : '-')})</span>
+        <span>${basis && basis.byWeight ? 'น้ำหนัก: Weight %' : 'น้ำหนัก: ระยะเวลา'}</span><span>พิมพ์เมื่อ ${esc(today())}${userName() ? ' โดย ' + esc(userName()) : ''}</span>${dirty ? '<span style="color:#B45309">● มีข้อมูลที่ยังไม่ได้บันทึก</span>' : ''}</div>
+        <div class="kpis">${kpiHtml}</div>
+        ${image ? `<img class="chart" src="${image}">` : ''}
+        <table><thead><tr><th>สัปดาห์</th><th>ช่วงวันที่</th><th>Plan รายสัปดาห์ %</th><th>Plan สะสม %</th><th>Forecast สะสม %</th><th>Actual สะสม %</th><th>Actual รายสัปดาห์ %</th><th>Variance %</th><th>หมายเหตุ</th></tr></thead>
+        <tbody>${body}</tbody></table>${V2 ? '<div class="meta" style="margin-top:4px">* = ค่าที่กรอกทับ (ไม่ได้มาจาก Gantt)</div>' : ''}`;
+      const css = `
+        .kpis{display:flex;gap:6px;margin-bottom:6px;} .k{flex:1;border:1px solid #CBD5E1;border-radius:5px;padding:4px 6px;} .k b{display:block;font-size:14px;} .k span{color:#555;font-size:9px;}
+        img.chart{width:100%;max-height:105mm;object-fit:contain;border:1px solid #CBD5E1;border-radius:5px;margin-bottom:6px;page-break-after:auto;}
+        th{text-align:center;} td.n{text-align:right;font-family:monospace;} td.pl{color:#2563EB;font-weight:700;} td.fc{color:#D97706;} td.ac{color:#0E8F82;font-weight:700;}
+        td.nt{white-space:normal;} tr.cur td{background:#FFFBEB;}`;
+      gantt.printDocument((model.name || 'project') + ' - S-Curve', html, css, context.paper || 'A3');
+    }
     function exportXlsx(){
       const xlsx = context.xlsx;
       if(!xlsx){ toast('ไม่พบไลบรารี XLSX', true); return; }
@@ -484,6 +520,7 @@
           <button class="btn btn-ghost" type="button" id="scvSave" style="background:var(--progress);border-color:var(--progress);color:#fff;">💾 บันทึก</button>
           <button class="btn btn-ghost" type="button" id="scvPull">📥 ดึง % จาก Gantt</button>
           <button class="btn btn-ghost" type="button" id="scvExport">⬆ Export Excel</button>
+          <button class="btn btn-ghost" type="button" id="scvPrint" title="พิมพ์กราฟ + ตาราง (A3 แนวนอน)">🖨 พิมพ์</button>
           <button class="btn btn-ghost" type="button" id="scvToday">📍 ไปสัปดาห์ปัจจุบัน</button>
           <button class="btn btn-ghost" type="button" id="scvReload" title="โหลดแผนจาก Gantt ใหม่">⟳ รีเฟรช</button>
           ${V2 ? '<button class="btn btn-ghost" type="button" id="scvClearOvr" title="ล้างค่า Plan/Forecast ที่กรอกทับทั้งหมด">↺ ใช้ Plan/Forecast จาก Gantt ทั้งหมด</button>' : ''}
@@ -510,6 +547,7 @@
       container.querySelector('#scvSave').addEventListener('click', save);
       container.querySelector('#scvPull').addEventListener('click', pullFromGantt);
       container.querySelector('#scvExport').addEventListener('click', exportXlsx);
+      container.querySelector('#scvPrint').addEventListener('click', printScurve);
       if(V2) container.querySelector('#scvClearOvr').addEventListener('click', clearOverrides);
       container.querySelector('#scvReload').addEventListener('click', async ()=>{
         if(dirty && !confirm('มีข้อมูลที่ยังไม่ได้บันทึก (ฉบับร่างยังเก็บไว้ในเครื่อง) ต้องการรีเฟรชหรือไม่?')) return;

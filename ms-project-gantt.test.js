@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {schedule, networkDiagram} = require('./ms-project-gantt.js');
+const {schedule, networkDiagram, layoutNetwork} = require('./ms-project-gantt.js');
 
 const task = (uid, dur, extra = {}) => ({uid, name:`Task ${uid}`, level:1, dur, pct:0, ctype:0, preds:[], ...extra});
 const project = tasks => ({
@@ -66,4 +66,39 @@ test('summary dependencies are represented explicitly without marking them criti
   assert.equal(graph.hasSummaryLinks, true);
   assert.deepEqual(graph.nodes, [0,1,2]);
   assert.equal(graph.links[0].critical, false);
+});
+
+test('network separates overlapping vertical links and expands crowded columns', ()=>{
+  const model = project([task(1, 1), ...Array.from({length:20}, (_, i)=>
+    task(i + 2, i === 19 ? 2 : 1, {preds:[link(1)]}))]);
+  const graph = networkDiagram(model, schedule(model));
+  const layout = layoutNetwork(graph);
+  const vertical = layout.routes.filter(route=>route.y1 !== route.y2);
+  assert.equal(vertical.length, 19);
+  assert.equal(new Set(vertical.map(route=>route.mid)).size, vertical.length);
+  assert.ok(layout.positions.get(1).x - layout.positions.get(0).x > 290);
+  for(const route of layout.routes){
+    const from = layout.positions.get(route.link.from), to = layout.positions.get(route.link.to);
+    assert.ok(route.mid > from.x + 200 && route.mid < to.x);
+    assert.equal(route.path, `M${from.x + 200} ${route.y1} H${route.mid} V${route.y2} H${to.x}`);
+  }
+});
+
+test('vertical routes in a gap reuse lanes only when their intervals do not touch', ()=>{
+  const graph = {
+    nodes:[0,1,2,3,4,5,6,7,8],
+    depth:new Map([[0,0],[1,0],[2,0],[3,0],[4,1],[5,1],[6,1],[7,1],[8,2]]),
+    links:[{from:0,to:5},{from:1,to:7},{from:3,to:6},{from:3,to:8},{from:4,to:8}]
+  };
+  const layout = layoutNetwork(graph);
+  const vertical = layout.routes.filter(route=>route.y1 !== route.y2);
+  for(let i = 0; i < vertical.length; i++){
+    for(let j = i + 1; j < vertical.length; j++){
+      const a = vertical[i], b = vertical[j];
+      if(Math.max(Math.min(a.y1,a.y2), Math.min(b.y1,b.y2)) <= Math.min(Math.max(a.y1,a.y2), Math.max(b.y1,b.y2))){
+        assert.ok(Math.abs(a.mid - b.mid) >= 10);
+      }
+    }
+  }
+  assert.equal(layout.routes.length, graph.links.length);
 });

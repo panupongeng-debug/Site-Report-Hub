@@ -374,6 +374,47 @@
     return {nodes, links, missing, depth, loop:info.loop || queue.length !== nodes.length, hasSummaryLinks:linkedSummaries.size > 0};
   }
 
+  function layoutNetwork(graph){
+    const columns = [], rows = new Map();
+    graph.nodes.forEach(index=>{
+      const depth = graph.depth.get(index);
+      if(!columns[depth]) columns[depth] = [];
+      rows.set(index, columns[depth].length);
+      columns[depth].push(index);
+    });
+    const gaps = Array.from({length:Math.max(0, columns.length - 1)}, ()=>({routes:[], laneEnds:[]}));
+    const routes = graph.links.map(link=>{
+      const fromDepth = graph.depth.get(link.from), toDepth = graph.depth.get(link.to);
+      const y1 = 86 + rows.get(link.from) * 150, y2 = 86 + rows.get(link.to) * 150;
+      const gap = Math.floor((fromDepth + toDepth - 1) / 2);
+      const route = {link, gap, y1, y2, lane:null};
+      if(y1 !== y2) gaps[gap].routes.push(route);
+      return route;
+    });
+    gaps.forEach(gap=>{
+      gap.routes.sort((a,b)=>Math.min(a.y1,a.y2) - Math.min(b.y1,b.y2) || Math.max(a.y1,a.y2) - Math.max(b.y1,b.y2));
+      gap.routes.forEach(route=>{
+        const start = Math.min(route.y1, route.y2), end = Math.max(route.y1, route.y2);
+        let lane = gap.laneEnds.findIndex(lastEnd=>lastEnd < start);
+        if(lane < 0) lane = gap.laneEnds.length;
+        gap.laneEnds[lane] = end;
+        route.lane = lane;
+      });
+      gap.width = Math.max(90, 40 + Math.max(0, gap.laneEnds.length - 1) * 10);
+    });
+    const columnX = [30];
+    gaps.forEach((gap, i)=>columnX.push(columnX[i] + 200 + gap.width));
+    const positions = new Map(graph.nodes.map(index=>[index, {x:columnX[graph.depth.get(index)], y:30 + rows.get(index) * 150}]));
+    routes.forEach(route=>{
+      const a = positions.get(route.link.from), b = positions.get(route.link.to), gap = gaps[route.gap];
+      const mid = columnX[route.gap] + 200 + (route.lane === null ? gap.width / 2 :
+        (gap.width - (gap.laneEnds.length - 1) * 10) / 2 + route.lane * 10);
+      route.mid = mid;
+      route.path = `M${a.x + 200} ${route.y1} H${mid} V${route.y2} H${b.x}`;
+    });
+    return {positions, routes, width:columnX[columnX.length - 1] + 290, height:60 + Math.max(...columns.map(column=>column.length)) * 150};
+  }
+
   function formatPred(link, rowOf){
     const row = rowOf(link.uid);
     if(!row) return '';
@@ -507,7 +548,7 @@
     .ls-bar b{color:#92400E;} .ls-item{display:inline-flex;align-items:center;gap:6px;color:var(--ink);}
     .ls-bar .btn{padding:2px 8px;font-size:11px;flex:0 0 auto;color:var(--danger);border-color:#FECACA;}`;
 
-  const core = {parseMsProjectXml, schedule, networkDiagram, makeCalendar, parsePreds, formatPred, toMsProjectXml, toDayNum, toIso, isIsoDate, LINK_TYPES, printDocument, renderLocalStore, LOCAL_STORE_CSS};
+  const core = {parseMsProjectXml, schedule, networkDiagram, layoutNetwork, makeCalendar, parsePreds, formatPred, toMsProjectXml, toDayNum, toIso, isIsoDate, LINK_TYPES, printDocument, renderLocalStore, LOCAL_STORE_CSS};
 
   // ===================================================================================
   // UI: editable Gantt (task table + time-scaled chart).
@@ -1196,22 +1237,11 @@
       }else if(!graph.nodes.length){
         scroll.innerHTML = '<div class="dash-empty" style="padding:40px;">ไม่มี Task สำหรับวิเคราะห์</div>';
       }else{
-        const columns = new Map(), positions = new Map();
-        graph.nodes.forEach(index=>{
-          const depth = graph.depth.get(index);
-          if(!columns.has(depth)) columns.set(depth, []);
-          columns.get(depth).push(index);
-        });
-        columns.forEach((items, depth)=>items.forEach((index, row)=>positions.set(index, {x:30 + depth * 290, y:30 + row * 150})));
-        width = 60 + (Math.max(...columns.keys()) + 1) * 290;
-        height = 60 + Math.max(...[...columns.values()].map(items=>items.length)) * 150;
+        const layout = layoutNetwork(graph), {positions, routes} = layout;
+        width = layout.width;
+        height = layout.height;
         stage.style.width = size.style.width = width + 'px';
         stage.style.height = size.style.height = height + 'px';
-        const routes = graph.links.map(link=>{
-          const a = positions.get(link.from), b = positions.get(link.to);
-          const x1 = a.x + 200, y1 = a.y + 56, x2 = b.x, y2 = b.y + 56, mid = (x1 + x2) / 2;
-          return {link, path:`M${x1} ${y1} H${mid} V${y2} H${x2}`, mid, y2};
-        });
         const drawLine = ({link, path, mid, y2})=>{
           const color = link.critical ? '#DC2626' : '#94A3B8';
           const label = link.type + (link.lag ? (link.lag > 0 ? '+' : '') + link.lag + 'd' : '');

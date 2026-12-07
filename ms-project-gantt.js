@@ -382,14 +382,41 @@
       rows.set(index, columns[depth].length);
       columns[depth].push(index);
     });
+    const rowCount = Math.max(...columns.map(column=>column.length));
+    const rowTracks = Array.from({length:rowCount}, ()=>({segments:[], laneEnds:[]}));
     const gaps = Array.from({length:Math.max(0, columns.length - 1)}, ()=>({routes:[], laneEnds:[]}));
     const routes = graph.links.map(link=>{
       const fromDepth = graph.depth.get(link.from), toDepth = graph.depth.get(link.to);
-      const y1 = 86 + rows.get(link.from) * 150, y2 = 86 + rows.get(link.to) * 150;
       const gap = Math.floor((fromDepth + toDepth - 1) / 2);
-      const route = {link, gap, y1, y2, lane:null};
-      if(y1 !== y2) gaps[gap].routes.push(route);
+      const fromRow = rows.get(link.from), toRow = rows.get(link.to);
+      const start = fromDepth * 2 + 1, middle = gap * 2 + 2, end = toDepth * 2;
+      const first = {row:fromRow, start, end:fromRow === toRow ? end : middle};
+      const last = fromRow === toRow ? first : {row:toRow, start:middle, end};
+      rowTracks[fromRow].segments.push(first);
+      if(last !== first) rowTracks[toRow].segments.push(last);
+      const route = {link, gap, first, last, lane:null};
       return route;
+    });
+    const rowY = [];
+    rowTracks.forEach((row, i)=>{
+      row.segments.sort((a,b)=>a.start - b.start || a.end - b.end);
+      row.segments.forEach(segment=>{
+        let lane = row.laneEnds.findIndex(lastEnd=>lastEnd < segment.start);
+        if(lane < 0) lane = row.laneEnds.length;
+        row.laneEnds[lane] = segment.end;
+        segment.lane = lane;
+      });
+      row.height = Math.max(112, 20 + Math.max(0, row.laneEnds.length - 1) * 10);
+      rowY[i] = i ? rowY[i - 1] + rowTracks[i - 1].height + 38 : 30;
+    });
+    const trackY = segment=>{
+      const row = rowTracks[segment.row];
+      return rowY[segment.row] + (row.height - Math.max(0, row.laneEnds.length - 1) * 10) / 2 + segment.lane * 10;
+    };
+    routes.forEach(route=>{
+      route.y1 = trackY(route.first);
+      route.y2 = trackY(route.last);
+      if(route.y1 !== route.y2) gaps[route.gap].routes.push(route);
     });
     gaps.forEach(gap=>{
       gap.routes.sort((a,b)=>Math.min(a.y1,a.y2) - Math.min(b.y1,b.y2) || Math.max(a.y1,a.y2) - Math.max(b.y1,b.y2));
@@ -404,7 +431,10 @@
     });
     const columnX = [30];
     gaps.forEach((gap, i)=>columnX.push(columnX[i] + 200 + gap.width));
-    const positions = new Map(graph.nodes.map(index=>[index, {x:columnX[graph.depth.get(index)], y:30 + rows.get(index) * 150}]));
+    const positions = new Map(graph.nodes.map(index=>{
+      const row = rows.get(index);
+      return [index, {x:columnX[graph.depth.get(index)], y:rowY[row], height:rowTracks[row].height}];
+    }));
     routes.forEach(route=>{
       const a = positions.get(route.link.from), b = positions.get(route.link.to), gap = gaps[route.gap];
       const mid = columnX[route.gap] + 200 + (route.lane === null ? gap.width / 2 :
@@ -412,7 +442,7 @@
       route.mid = mid;
       route.path = `M${a.x + 200} ${route.y1} H${mid} V${route.y2} H${b.x}`;
     });
-    return {positions, routes, width:columnX[columnX.length - 1] + 290, height:60 + Math.max(...columns.map(column=>column.length)) * 150};
+    return {positions, routes, width:columnX[columnX.length - 1] + 290, height:rowY[rowCount - 1] + rowTracks[rowCount - 1].height + 68};
   }
 
   function formatPred(link, rowOf){
@@ -666,14 +696,14 @@
       .msg-network-scroll{flex:1;min-height:180px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:#F8FAFC;}
       .msg-network-stage{position:relative;transform-origin:top left;}
       .msg-network-stage svg{position:absolute;inset:0;overflow:visible;pointer-events:none;}
-      .msg-network-node{position:absolute;width:200px;height:112px;background:#fff;border:1px solid #CBD5E1;border-radius:5px;box-shadow:0 2px 6px #0002;overflow:hidden;font-size:10px;}
+      .msg-network-node{position:absolute;display:flex;flex-direction:column;width:200px;height:112px;background:#fff;border:1px solid #CBD5E1;border-radius:5px;box-shadow:0 2px 6px #0002;overflow:hidden;font-size:10px;}
       .msg-network-node.critical{border:3px solid #DC2626;}
       .msg-network-node.near{border:2px solid #F59E0B;}
-      .msg-network-metrics{display:grid;grid-template-columns:repeat(3,1fr);height:30px;text-align:center;background:#2563EB;color:#fff;}
+      .msg-network-metrics{display:grid;flex:0 0 30px;grid-template-columns:repeat(3,1fr);height:30px;text-align:center;background:#2563EB;color:#fff;}
       .msg-network-metrics.late{background:#0F766E;}
       .msg-network-metrics span{display:flex;flex-direction:column;justify-content:center;border-right:1px solid #ffffff44;font-weight:700;}
       .msg-network-metrics small{font-size:8px;font-weight:400;}
-      .msg-network-name{height:50px;padding:3px 5px;text-align:center;overflow:hidden;line-height:1.3;}
+      .msg-network-name{flex:1;min-height:0;padding:3px 5px;text-align:center;overflow:hidden;line-height:1.3;}
       .msg-network-name b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
       .msg-help kbd{font-family:var(--mono);font-size:10px;padding:1px 4px;border:1px solid var(--line);border-radius:3px;background:#F8FAFC;}
       .msg-props{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;min-height:42px;font-size:12px;margin-bottom:8px;padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:#F8FAFC;white-space:nowrap;}
@@ -1257,7 +1287,7 @@
           const task = model.tasks[index], p = positions.get(index), summary = task.summary;
           const cls = !summary && task.critical ? 'critical' : !summary && task.float <= 5 ? 'near' : '';
           const values = summary ? ['–','–','–','–','–','–'] : [info.earlyStart[index], task.span, info.earlyFinish[index], info.lateStart[index], task.float, info.lateFinish[index]];
-          return `<div class="msg-network-node ${cls}" style="left:${p.x}px;top:${p.y}px" title="${esc(task.wbs + ' ' + task.name + ' · ' + task.start + ' → ' + task.finish)}">
+          return `<div class="msg-network-node ${cls}" style="left:${p.x}px;top:${p.y}px;height:${p.height}px" title="${esc(task.wbs + ' ' + task.name + ' · ' + task.start + ' → ' + task.finish)}">
             <div class="msg-network-metrics">${metric('ES', values[0])}${metric('DR', values[1])}${metric('EF', values[2])}</div>
             <div class="msg-network-name"><b>${esc(task.wbs + ' ' + task.name)}</b>${summary ? 'Summary' : esc(task.start + ' → ' + task.finish + ' · ' + Math.round(task.pct || 0) + '%')}</div>
             <div class="msg-network-metrics late">${metric('LS', values[3])}${metric('TF', values[4])}${metric('LF', values[5])}</div></div>`;

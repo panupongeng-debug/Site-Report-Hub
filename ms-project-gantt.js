@@ -260,7 +260,7 @@
 
     // Place ALAP tasks against the actual dates of their successors, without moving
     // ASAP successors or changing the project's original finish.
-    const earlyFinish = e.slice();
+    const earlyStart = s.slice(), earlyFinish = e.slice();
     const lastProjectDay = Math.max(P0, ...tasks.map((_, i)=>isSummary(i) ? P0 : (e[i] > s[i] ? e[i] - 1 : s[i])));
     if(!loop){
       for(let iter = 0; iter <= n + 5; iter++){
@@ -336,7 +336,42 @@
       task.wbs = counters.slice(0, task.level).join('.');
     });
     const finishes = tasks.map(task=>task.finish).sort();
-    return {loop, calendar: cal, projectStart: model.start, projectFinish: finishes[finishes.length - 1] || model.start, parent, children};
+    return {loop, calendar: cal, projectStart: model.start, projectFinish: finishes[finishes.length - 1] || model.start, parent, children,
+      earlyStart: earlyStart.map(value=>value - P0), earlyFinish: earlyFinish.map(value=>value - P0),
+      lateStart: ls.map(value=>value - P0), lateFinish: lf.map(value=>value - P0)};
+  }
+
+  function networkDiagram(model, info){
+    const tasks = model.tasks;
+    const byUid = new Map(tasks.map((task, index)=>[task.uid, index]));
+    const linkedSummaries = new Set();
+    const links = [], missing = [];
+    tasks.forEach((task, to)=>(task.preds || []).forEach(link=>{
+      const from = byUid.get(link.uid);
+      if(from === undefined){ missing.push({to, uid:link.uid}); return; }
+      if(tasks[from].summary) linkedSummaries.add(from);
+      if(task.summary) linkedSummaries.add(to);
+      const type = link.type || 'FS', lag = Math.round(Number(link.lag) || 0);
+      const predecessorPoint = type[0] === 'S' ? info.earlyStart[from] : info.earlyFinish[from];
+      const successorPoint = type[1] === 'F' ? info.earlyFinish[to] : info.earlyStart[to];
+      links.push({from, to, type, lag, critical:!tasks[from].summary && !task.summary &&
+        tasks[from].critical && task.critical && predecessorPoint + lag === successorPoint});
+    }));
+    const nodes = tasks.map((task, index)=>index).filter(index=>!tasks[index].summary || linkedSummaries.has(index));
+    const incoming = new Map(nodes.map(index=>[index, 0]));
+    const outgoing = new Map(nodes.map(index=>[index, []]));
+    links.forEach(link=>{ incoming.set(link.to, incoming.get(link.to) + 1); outgoing.get(link.from).push(link); });
+    const queue = nodes.filter(index=>incoming.get(index) === 0);
+    const depth = new Map(nodes.map(index=>[index, 0]));
+    for(let i = 0; i < queue.length; i++){
+      const index = queue[i];
+      outgoing.get(index).forEach(link=>{
+        depth.set(link.to, Math.max(depth.get(link.to), depth.get(index) + 1));
+        incoming.set(link.to, incoming.get(link.to) - 1);
+        if(incoming.get(link.to) === 0) queue.push(link.to);
+      });
+    }
+    return {nodes, links, missing, depth, loop:info.loop || queue.length !== nodes.length, hasSummaryLinks:linkedSummaries.size > 0};
   }
 
   function formatPred(link, rowOf){
@@ -472,7 +507,7 @@
     .ls-bar b{color:#92400E;} .ls-item{display:inline-flex;align-items:center;gap:6px;color:var(--ink);}
     .ls-bar .btn{padding:2px 8px;font-size:11px;flex:0 0 auto;color:var(--danger);border-color:#FECACA;}`;
 
-  const core = {parseMsProjectXml, schedule, makeCalendar, parsePreds, formatPred, toMsProjectXml, toDayNum, toIso, isIsoDate, LINK_TYPES, printDocument, renderLocalStore, LOCAL_STORE_CSS};
+  const core = {parseMsProjectXml, schedule, networkDiagram, makeCalendar, parsePreds, formatPred, toMsProjectXml, toDayNum, toIso, isIsoDate, LINK_TYPES, printDocument, renderLocalStore, LOCAL_STORE_CSS};
 
   // ===================================================================================
   // UI: editable Gantt (task table + time-scaled chart).
@@ -583,6 +618,22 @@
       .msg-modal .btn.del{color:var(--danger);border-color:#FECACA;padding:3px 7px;}
       .msg-modal .pv{padding:7px 10px;background:#F8FAFC;border:1px solid var(--line);border-radius:6px;}
       .msg-modal .note{font-size:11px;color:var(--muted);line-height:1.5;}
+      .msg-network-modal{width:min(1500px,100%);height:min(900px,100%);gap:10px;}
+      .msg-network-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+      .msg-network-note{font-size:11px;line-height:1.5;color:#475569;}
+      .msg-network-warning{padding:8px;border:1px solid #FCA5A5;border-radius:6px;background:#FEF2F2;color:#991B1B;}
+      .msg-network-scroll{flex:1;min-height:180px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:#F8FAFC;}
+      .msg-network-stage{position:relative;transform-origin:top left;}
+      .msg-network-stage svg{position:absolute;inset:0;overflow:visible;pointer-events:none;}
+      .msg-network-node{position:absolute;width:200px;height:112px;background:#fff;border:1px solid #CBD5E1;border-radius:5px;box-shadow:0 2px 6px #0002;overflow:hidden;font-size:10px;}
+      .msg-network-node.critical{border:3px solid #DC2626;}
+      .msg-network-node.near{border:2px solid #F59E0B;}
+      .msg-network-metrics{display:grid;grid-template-columns:repeat(3,1fr);height:30px;text-align:center;background:#2563EB;color:#fff;}
+      .msg-network-metrics.late{background:#0F766E;}
+      .msg-network-metrics span{display:flex;flex-direction:column;justify-content:center;border-right:1px solid #ffffff44;font-weight:700;}
+      .msg-network-metrics small{font-size:8px;font-weight:400;}
+      .msg-network-name{height:50px;padding:3px 5px;text-align:center;overflow:hidden;line-height:1.3;}
+      .msg-network-name b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
       .msg-help kbd{font-family:var(--mono);font-size:10px;padding:1px 4px;border:1px solid var(--line);border-radius:3px;background:#F8FAFC;}
       .msg-props{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;min-height:42px;font-size:12px;margin-bottom:8px;padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:#F8FAFC;white-space:nowrap;}
       .msg-props > b{overflow:hidden;text-overflow:ellipsis;max-width:280px;}
@@ -1096,6 +1147,96 @@
       ], esc, key=>{ if(key === COLS_KEY){ colWidths = {}; draw(); } });
     }
 
+    function openNetwork(){
+      const graph = networkDiagram(model, info);
+      const overlay = document.createElement('div');
+      overlay.className = 'msg-modal-bg';
+      overlay.innerHTML = `<section class="msg-modal msg-network-modal" role="dialog" aria-modal="true" aria-label="CPM Network Diagram">
+        <div class="msg-network-head"><h3>CPM Network Diagram (Activity on Node)</h3>
+          <div class="row"><button type="button" class="btn btn-ghost" data-net="out" aria-label="ย่อ">−</button>
+          <span data-net-scale>100%</span><button type="button" class="btn btn-ghost" data-net="in" aria-label="ขยาย">+</button>
+          <button type="button" class="btn btn-ghost" data-net="close">ปิด</button></div></div>
+        <div class="msg-network-note">แสดงทั้งแผน ไม่ขึ้นกับ Filter/Sort · ตัวเลขเป็นวันทำงานนับจากต้นโครงการ (เริ่มที่ 0; EF/LF คือจุดหลังสิ้นสุดงาน) · ES/EF = เริ่ม/เสร็จเร็วสุด · DR = ระยะเวลา · LS/LF = เริ่ม/เสร็จช้าสุด · TF = Total Float<br>
+        สีแดง = Critical (TF ≤ 0) · สีส้ม = ใกล้วิกฤติ (TF 1–5) · เส้นแดง = ความสัมพันธ์ที่เป็นตัวกำหนดระหว่างงาน Critical · เลื่อนแผนภาพเพื่อดูงานทั้งหมด<br>
+        ผลใช้ปฏิทิน Duration, Predecessor และ Constraint จาก Gantt; ไม่ได้คำนวณกำหนดส่งหรือพยากรณ์จาก % Done · วันที่บนการ์ดเป็นวันที่ในแผนปัจจุบัน ซึ่งอาจต่างจาก ES/EF สำหรับงาน ALAP</div>
+        <div data-net-warning></div><div class="msg-network-scroll"><div data-net-size><div class="msg-network-stage"></div></div></div>
+      </section>`;
+      container.appendChild(overlay);
+      const warning = overlay.querySelector('[data-net-warning]');
+      const scroll = overlay.querySelector('.msg-network-scroll');
+      const size = overlay.querySelector('[data-net-size]');
+      const stage = overlay.querySelector('.msg-network-stage');
+      let scale = 1;
+      const close = ()=>{ overlay.remove(); const button = container.querySelector('[data-act="network"]'); if(button) button.focus(); };
+      overlay.addEventListener('keydown', event=>{
+        event.stopPropagation();
+        if(event.key === 'Escape'){ event.preventDefault(); close(); }
+      });
+      overlay.addEventListener('click', event=>{
+        const action = event.target.closest('[data-net]');
+        if(!action) return;
+        if(action.dataset.net === 'close'){ close(); return; }
+        scale = Math.max(0.3, Math.min(1.5, Math.round((scale + (action.dataset.net === 'in' ? 0.1 : -0.1)) * 10) / 10));
+        stage.style.transform = `scale(${scale})`;
+        size.style.width = (width * scale) + 'px';
+        size.style.height = (height * scale) + 'px';
+        overlay.querySelector('[data-net-scale]').textContent = Math.round(scale * 100) + '%';
+      });
+      const problems = [];
+      if(graph.loop) problems.push('พบความสัมพันธ์แบบวงวน ไม่สามารถวิเคราะห์ CPM ได้ กรุณาตรวจสอบ Predecessors');
+      if(graph.missing.length){
+        const details = graph.missing.slice(0, 8).map(item=>model.tasks[item.to].wbs + ' ' + model.tasks[item.to].name + ' → UID ' + item.uid).join(', ');
+        problems.push('พบ Predecessor ที่ไม่มีในแผน ' + graph.missing.length + ' รายการ ไม่สามารถวิเคราะห์ CPM ได้ กรุณาแก้ไขข้อมูลก่อน: ' + details + (graph.missing.length > 8 ? ' ...' : ''));
+      }
+      if(graph.hasSummaryLinks) problems.push('มีความสัมพันธ์กับ Summary task: แสดงตามข้อมูลต้นฉบับ แต่ค่า Summary ไม่ใช่ CPM ของงานเดี่ยว และไม่ระบุเส้น Critical ที่เชื่อม Summary');
+      if(problems.length) warning.innerHTML = `<div class="msg-network-warning">${problems.map(esc).join('<br>')}</div>`;
+      let width = 0, height = 0;
+      if(graph.loop || graph.missing.length){
+        scroll.innerHTML = '<div class="dash-empty" style="padding:40px;">ไม่สามารถแสดงผลวิเคราะห์ได้จนกว่าจะแก้ไขข้อมูลข้างต้น</div>';
+      }else if(!graph.nodes.length){
+        scroll.innerHTML = '<div class="dash-empty" style="padding:40px;">ไม่มี Task สำหรับวิเคราะห์</div>';
+      }else{
+        const columns = new Map(), positions = new Map();
+        graph.nodes.forEach(index=>{
+          const depth = graph.depth.get(index);
+          if(!columns.has(depth)) columns.set(depth, []);
+          columns.get(depth).push(index);
+        });
+        columns.forEach((items, depth)=>items.forEach((index, row)=>positions.set(index, {x:30 + depth * 290, y:30 + row * 150})));
+        width = 60 + (Math.max(...columns.keys()) + 1) * 290;
+        height = 60 + Math.max(...[...columns.values()].map(items=>items.length)) * 150;
+        stage.style.width = size.style.width = width + 'px';
+        stage.style.height = size.style.height = height + 'px';
+        const routes = graph.links.map(link=>{
+          const a = positions.get(link.from), b = positions.get(link.to);
+          const x1 = a.x + 200, y1 = a.y + 56, x2 = b.x, y2 = b.y + 56, mid = (x1 + x2) / 2;
+          return {link, path:`M${x1} ${y1} H${mid} V${y2} H${x2}`, mid, y2};
+        });
+        const drawLine = ({link, path, mid, y2})=>{
+          const color = link.critical ? '#DC2626' : '#94A3B8';
+          const label = link.type + (link.lag ? (link.lag > 0 ? '+' : '') + link.lag + 'd' : '');
+          return `<path d="${path}" fill="none" stroke="${color}" stroke-width="${link.critical ? 2.5 : 1.5}" ${link.critical ? 'stroke-dasharray="5 3"' : ''} marker-end="url(#msg-net-arrow${link.critical ? '-critical' : ''})"><title>${esc(label)}</title></path>
+            <text x="${mid + 2}" y="${y2 - 4}" fill="${color}" font-size="9">${esc(label)}</text>`;
+        };
+        const normalRoutes = routes.filter(route=>!route.link.critical), criticalRoutes = routes.filter(route=>route.link.critical);
+        const lines = normalRoutes.map(drawLine).join('') +
+          criticalRoutes.map(route=>`<path d="${route.path}" fill="none" stroke="#F8FAFC" stroke-width="4"></path>`).join('') +
+          criticalRoutes.map(drawLine).join('');
+        const metric = (label, value)=>`<span><small>${label}</small>${value}</span>`;
+        const cards = graph.nodes.map(index=>{
+          const task = model.tasks[index], p = positions.get(index), summary = task.summary;
+          const cls = !summary && task.critical ? 'critical' : !summary && task.float <= 5 ? 'near' : '';
+          const values = summary ? ['–','–','–','–','–','–'] : [info.earlyStart[index], task.span, info.earlyFinish[index], info.lateStart[index], task.float, info.lateFinish[index]];
+          return `<div class="msg-network-node ${cls}" style="left:${p.x}px;top:${p.y}px" title="${esc(task.wbs + ' ' + task.name + ' · ' + task.start + ' → ' + task.finish)}">
+            <div class="msg-network-metrics">${metric('ES', values[0])}${metric('DR', values[1])}${metric('EF', values[2])}</div>
+            <div class="msg-network-name"><b>${esc(task.wbs + ' ' + task.name)}</b>${summary ? 'Summary' : esc(task.start + ' → ' + task.finish + ' · ' + Math.round(task.pct || 0) + '%')}</div>
+            <div class="msg-network-metrics late">${metric('LS', values[3])}${metric('TF', values[4])}${metric('LF', values[5])}</div></div>`;
+        }).join('');
+        stage.innerHTML = `<svg width="${width}" height="${height}" aria-hidden="true"><defs><marker id="msg-net-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#64748B"></path></marker><marker id="msg-net-arrow-critical" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#DC2626"></path></marker></defs>${lines}</svg>${cards}`;
+      }
+      overlay.querySelector('[data-net="close"]').focus();
+    }
+
     function drawShell(){
       const available = container.clientWidth || 1200;
       leftWidth = Math.max(360, Math.min(leftWidth, Math.round(available * 0.45)));
@@ -1125,6 +1266,7 @@
           <button class="btn btn-ghost" type="button" data-act="fit" title="แสดงทั้งโครงการ">⛶</button>
           <button class="btn btn-ghost" type="button" data-act="today">Today</button>
           <button class="btn btn-ghost" type="button" data-act="critical">Critical path</button>
+          <button class="btn btn-ghost" type="button" data-act="network" title="แสดง CPM Network Diagram">🔀 CPM Network</button>
           <button class="btn btn-ghost" type="button" data-act="baseline">Baseline</button>
           <button class="btn btn-ghost" type="button" data-act="saveBaseline" title="ใช้วันที่ปัจจุบันเป็น Baseline">Set baseline</button>
           <button class="btn btn-ghost" type="button" data-act="calendar" title="กำหนดวันทำงานในสัปดาห์และวันหยุดพิเศษ">📅 ปฏิทิน</button>
@@ -1146,6 +1288,7 @@
           · <b>Baseline:</b> ปุ่ม Set baseline = ใช้วันที่ปัจจุบันของทุก task; แก้ราย task ได้ที่ช่อง Baseline ในแถบด้านบนเมื่อเลือก task (✕ = ล้าง)
           · <b>Weight %:</b> ดับเบิลคลิกช่อง Weight % ของ Task ย่อยเพื่อกรอก % ของทั้งโครงการ (เว้นว่าง = 0) หัวข้อรวมแสดงผลรวมให้อัตโนมัติ ทั้งโครงการควรรวมเป็น 100% — ใช้ใน S-Curve และรวม % Done ของหัวข้อ (ถ้ายังไม่กรอกเลยจะใช้ระยะเวลาแทน)
           · <b>Constraint:</b> As late as possible เลื่อน task ให้ช้าที่สุดโดยไม่เลื่อนงานถัดไปหรือวันเสร็จโครงการ; หาก XML มี Constraint ชนิดที่ไม่รองรับ ระบบจะแจ้งและไม่เปลี่ยนค่าเอง
+          · <b>CPM Network:</b> แสดงงานและ Predecessors ทั้งแผน โดยไม่ใช้ Filter/Sort; ค่า ES/EF/LS/LF เป็นจำนวนวันทำงานนับจากต้นโครงการ (EF/LF คือจุดสิ้นสุดหลังจบงาน), TF คือ Total Float
           · <b>บนกราฟ:</b> ลากแท่งเพื่อเลื่อน, ลากขอบขวาเพื่อเปลี่ยนระยะเวลา, ชี้แท่งแล้วลากจุดวงกลมไปยังอีกแท่งเพื่อเชื่อม (ปลาย→ต้น = FS, ต้น→ต้น = SS, ปลาย→ปลาย = FF, ต้น→ปลาย = SF), คลิกเส้นลูกศรเพื่อแก้ชนิด/Lag หรือลบ
           · <kbd>↑</kbd><kbd>↓</kbd> เลือกแถว, <kbd>Insert</kbd> เพิ่ม Task, <kbd>Delete</kbd> ลบ, <kbd>Tab</kbd>/<kbd>Shift+Tab</kbd> ย่อ/ขยายระดับ, <kbd>Alt+↑</kbd>/<kbd>Alt+↓</kbd> (หรือ ▲▼) ย้าย Task ขึ้น/ลงพร้อมงานย่อย, <kbd>Ctrl+Z</kbd>/<kbd>Ctrl+Y</kbd>, <kbd>Ctrl</kbd>+ล้อเมาส์ซูม
         </div>
@@ -1867,6 +2010,7 @@
           right.scrollLeft = Math.max(0, (today - from) * ppd - right.clientWidth / 3);
         }
         else if(act === 'critical'){ showCritical = !showCritical; draw(); }
+        else if(act === 'network') openNetwork();
         else if(act === 'baseline'){ showBaseline = !showBaseline; draw(); }
         else if(act === 'saveBaseline') setBaseline();
         else if(act === 'calendar') openCalendarDialog();

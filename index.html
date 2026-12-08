@@ -180,6 +180,25 @@
   .dash-kpi .v{font-family:var(--mono);font-size:22px;font-weight:700;color:var(--charcoal);line-height:1.1;}
   .dash-kpi .l{font-size:11px;color:var(--muted);margin-top:4px;}
   .dash-kpi .f{font-size:9.5px;color:#9AA3B0;margin-top:3px;font-family:var(--mono);}
+  .ed2-dashboard .dash-kpi.ed2-alert{background:#FEF2F2;border-color:#FCA5A5;}
+  .ed2-dashboard .dash-kpi.ed2-alert .v,.ed2-dashboard .dash-kpi.ed2-alert .l{color:#991B1B;}
+  .ed2-dashboard .db-table tr.ed2-overdue td,.ed2-dashboard .db-table tr.ed2-overdue:hover td{background:#FEF2F2;}
+  .ed2-dashboard .db-table td.ed2-alert{color:#B91C1C;font-weight:700;}
+  .ed2-visuals{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:14px;}
+  .ed2-chart{min-width:0;padding:12px;border:1px solid var(--line);border-radius:8px;background:#F8FAFC;}
+  .ed2-chart h4{margin:0 0 5px;color:var(--charcoal);font-size:12px;}
+  .ed2-chart-note,.ed2-legend{font-size:10.5px;color:var(--muted);line-height:1.5;}
+  .ed2-legend{display:flex;flex-wrap:wrap;gap:6px 12px;margin:6px 0;}
+  .ed2-legend span{display:inline-flex;align-items:center;gap:4px;}
+  .ed2-swatch{display:inline-block;width:10px;height:10px;border-radius:2px;}
+  .ed2-chart-list{display:grid;gap:9px;max-height:340px;overflow:auto;padding-right:4px;}
+  .ed2-chart-item{min-width:0;}
+  .ed2-chart-label{display:flex;justify-content:space-between;gap:8px;font-size:11px;line-height:1.4;}
+  .ed2-chart-label b{overflow-wrap:anywhere;}
+  .ed2-chart-label .ed2-alert{color:#B91C1C;font-weight:700;}
+  .ed2-bar{display:flex;height:9px;margin-top:3px;background:#E2E8F0;border-radius:5px;overflow:hidden;}
+  .ed2-bar + .ed2-bar{margin-top:3px;}
+  .ed2-bar span{height:100%;flex:none;}
   .dash-section{background:var(--paper-2);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px;}
   .weekly-activity-phase{padding:0;overflow:hidden;border-top:4px solid var(--amber-deep);}
   .weekly-activity-phase h3{display:flex;align-items:center;gap:9px;padding:13px 14px 11px;margin:0;border-bottom:1px solid var(--line);}

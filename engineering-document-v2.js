@@ -94,9 +94,43 @@
     const esc = context.escapeHtml;
     const cell = value => esc(value == null || value === '' ? '-' : String(value));
     const group = (rows, key) => Array.from(new Set(rows.map(row=>text(row[key])).filter(Boolean)));
-    const table = (headers, rows) => `<div class="db-table-wrap"><table class="db-table"><thead><tr>${headers.map(v=>`<th>${esc(v)}</th>`).join('')}</tr></thead><tbody>${rows.length ? rows.map(row=>`<tr>${row.map(v=>`<td>${cell(v)}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${headers.length}" style="text-align:center;">ไม่พบข้อมูล</td></tr>`}</tbody></table></div>`;
+    const table = (headers, rows, options={}) => `<div class="db-table-wrap"><table class="db-table"><thead><tr>${headers.map(v=>`<th>${esc(v)}</th>`).join('')}</tr></thead><tbody>${rows.length ? rows.map((row,i)=>`<tr${options.rowClass && options.rowClass(row,i) ? ' class="ed2-overdue"' : ''}>${row.map((v,j)=>`<td${options.cellClass && options.cellClass(row,i,j) ? ' class="ed2-alert"' : ''}>${cell(v)}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${headers.length}" style="text-align:center;">ไม่พบข้อมูล</td></tr>`}</tbody></table></div>`;
     const section = (title, body) => `<div class="dash-section"><h3>${esc(title)}</h3>${body}</div>`;
-    const kpis = items => `<div class="dash-kpi-row" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr));">${items.map(([label,value])=>`<div class="dash-kpi"><div class="v">${cell(value)}</div><div class="l">${esc(label)}</div></div>`).join('')}</div>`;
+    const kpis = items => `<div class="dash-kpi-row" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr));">${items.map(([label,value,alert])=>`<div class="dash-kpi${alert ? ' ed2-alert' : ''}"><div class="v">${cell(value)}</div><div class="l">${esc(label)}</div></div>`).join('')}</div>`;
+    const hasProgress = (rows, key) => rows.some(row=>typeof row[key] === 'number' && Number.isFinite(row[key]));
+    const behindPlan = rows => hasProgress(rows,'plan') && hasProgress(rows,'actual') && average(rows,'actual') < average(rows,'plan');
+    const chartWidth = value => Math.max(0, Math.min(100, value * 100));
+    const swatch = (color, label)=>`<span><i class="ed2-swatch" style="background:${color};"></i>${esc(label)}</span>`;
+    function visuals(m){
+      const progressGroups = isPm ? [{name:'PM รวม', rows:m.progress}] :
+        Array.from(new Set(m.progress.map(row=>text(row.discipline) || 'ไม่ระบุแผนก')))
+          .map(name=>({name,rows:m.progress.filter(row=>(text(row.discipline) || 'ไม่ระบุแผนก') === name)}));
+      const progress = progressGroups.map(({name,rows})=>{
+        const plan = hasProgress(rows,'plan') ? average(rows,'plan') : null;
+        const actual = hasProgress(rows,'actual') ? average(rows,'actual') : null;
+        const behind = behindPlan(rows);
+        const bar = (value, color)=>`<div class="ed2-bar" aria-hidden="true"><span style="width:${value === null ? 0 : chartWidth(value)}%;background:${color};"></span></div>`;
+        return `<div class="ed2-chart-item"><div class="ed2-chart-label"><b>${esc(name)}</b><span>Plan ${plan === null ? '–' : pct(plan)} · <span class="${behind ? 'ed2-alert' : ''}">Actual ${actual === null ? '–' : pct(actual)}${behind ? ' · ต่ำกว่าแผน' : ''}</span></span></div>
+          ${bar(plan,'#64748B')}${bar(actual,behind ? '#DC2626' : '#2563EB')}</div>`;
+      }).join('');
+      const people = Array.from(new Set(m.pending.map(row=>text(row.person) || 'ไม่ระบุผู้รับผิดชอบ'))).map(name=>{
+        const rows = m.pending.filter(row=>(text(row.person) || 'ไม่ระบุผู้รับผิดชอบ') === name);
+        return {name, total:rows.length, overdue:rows.filter(row=>m.overduePending.includes(row)).length};
+      }).sort((a,b)=>b.overdue-a.overdue || b.total-a.total);
+      const max = Math.max(1,...people.map(person=>person.total));
+      const pending = people.map(person=>`<div class="ed2-chart-item"><div class="ed2-chart-label"><b>${esc(person.name)}</b><span>${person.total} รายการ · <span class="${person.overdue ? 'ed2-alert' : ''}">เกินกำหนด ${person.overdue}</span></span></div>
+        <div class="ed2-bar" aria-hidden="true"><span style="width:${person.overdue/max*100}%;background:#DC2626;"></span><span style="width:${(person.total-person.overdue)/max*100}%;background:#94A3B8;"></span></div></div>`).join('');
+      return `<div class="ed2-visuals">
+        <div class="ed2-chart"><h4>${isPm ? 'Progress เอกสาร PM' : 'Progress ตามแผนก'}</h4>
+          <div class="ed2-chart-note">ค่าเฉลี่ยเอกสารที่มีข้อมูลของแต่ละค่า · Actual ต่ำกว่า Plan แสดงสีแดง</div>
+          <div class="ed2-legend">${swatch('#64748B','Plan')}${swatch('#2563EB','Actual')}${swatch('#DC2626','Actual ต่ำกว่า Plan')}</div>
+          <div class="ed2-chart-list">${progress || '<div class="dash-empty">ไม่พบข้อมูล Progress</div>'}</div></div>
+        <div class="ed2-chart"><h4>Pending ตามผู้รับผิดชอบ</h4>
+          <div class="ed2-chart-note">เกินกำหนดเมื่อ Internal Due Date ก่อนวันที่อ้างอิงและยังไม่ Internal Approved · Pending อื่น ๆ รวมรายการที่ไม่มีวันกำหนด</div>
+          <div class="ed2-legend">${swatch('#DC2626','เกินกำหนด')}${swatch('#94A3B8','Pending อื่น ๆ')}</div>
+          <div class="ed2-chart-list">${pending || '<div class="dash-empty">ไม่พบรายการ Pending</div>'}</div></div>
+      </div>`;
+    }
     const endpoint = context.url + '/rest/v1/engineering_document_v2_snapshot';
 
     async function load(){
@@ -138,7 +172,7 @@
       finally{ busy=false; draw(); }
     }
     function draw(){
-      let html = `<div class="dash-section">
+      let html = `<div class="ed2-dashboard"><div class="dash-section">
         <h2>📐 Engineering Document Status Ver.2</h2>
         <div class="db-toolbar">
           <button type="button" class="btn ${!isPm?'btn-primary':'btn-ghost'}" id="ed2Main">Discipline Dashboard</button>
@@ -155,17 +189,18 @@
         const countStatus = (key,status)=>p.filter(row=>norm(row[key])===norm(status)).length;
         const pctOf = (n,total)=>pct(total ? n/total : 0);
         const latestCount = latest.length, approvedCount=m.approved.length;
+        html += section('ภาพรวมแบบกราฟ',visuals(m));
         html += section(isPm?'1. ภาพรวมเอกสาร Discipline PM':'1. ภาพรวม Progress / Pending',kpis(isPm ? [
-          ['เอกสาร PM',p.length],['Plan Progress เฉลี่ย',pct(average(p,'plan'))],['Actual Progress เฉลี่ย',pct(average(p,'actual'))],
+          ['เอกสาร PM',p.length],['Plan Progress เฉลี่ย',pct(average(p,'plan'))],['Actual Progress เฉลี่ย',pct(average(p,'actual')),behindPlan(p)],
           ['Rev ล่าสุด',latestCount],['Rev ก่อนหน้า',m.revisions.length-latestCount],['Pending',pending.length]
         ] : [
-          ['เอกสารทั้งหมด',p.length],['Plan Progress เฉลี่ย',pct(average(p,'plan'))],['Actual Progress เฉลี่ย',pct(average(p,'actual'))],
-          ['Pending ทั้งหมด',pending.length],['Pending เกินกำหนด',m.overduePending.length],['ผู้รับผิดชอบ Pending',group(pending,'person').length]
+          ['เอกสารทั้งหมด',p.length],['Plan Progress เฉลี่ย',pct(average(p,'plan'))],['Actual Progress เฉลี่ย',pct(average(p,'actual')),behindPlan(p)],
+          ['Pending ทั้งหมด',pending.length],['Pending เกินกำหนด',m.overduePending.length,m.overduePending.length > 0],['ผู้รับผิดชอบ Pending',group(pending,'person').length]
         ]));
         html += section('2. Rev / Review / Issue',kpis([
           ['Rev ล่าสุด',latestCount],['Rev ก่อนหน้า',m.revisions.length-latestCount],['For Review: Completed',countStatus('reviewStatus','Completed')],
-          ['For Review: Rejected',countStatus('reviewStatus','Rejected')],['For Con: Completed',countStatus('conStatus','Completed')],
-          ['For Con: Rejected',countStatus('conStatus','Rejected')],['ยังไม่เคย Issue',unissued.length],['เลยกำหนด Plan Issue',m.overdueIssue.length],
+          ['For Review: Rejected',countStatus('reviewStatus','Rejected'),countStatus('reviewStatus','Rejected') > 0],['For Con: Completed',countStatus('conStatus','Completed')],
+          ['For Con: Rejected',countStatus('conStatus','Rejected'),countStatus('conStatus','Rejected') > 0],['ยังไม่เคย Issue',unissued.length],['เลยกำหนด Plan Issue',m.overdueIssue.length,m.overdueIssue.length > 0],
           ['ยังไม่ถึงกำหนด Plan',unissued.length-m.overdueIssue.length],['% ยังไม่เคย Issue',pctOf(unissued.length,p.length)],['Issue แล้ว',p.length-unissued.length]
         ]));
         html += section('สถานะการอนุมัติของ PM (A1/A2, Rev ล่าสุด)',kpis([
@@ -173,12 +208,13 @@
           ['อยู่ใน Rev แต่ยังไม่อนุมัติ',latestCount-approvedCount],['ยังไม่ส่งเข้า Rev',p.length-latestCount],['% อนุมัติแล้ว',pctOf(approvedCount,p.length)]
         ]));
         if(!isPm){
-          html += section('Progress ตามแผนก',table(['แผนก','เอกสาร','Plan Progress','Actual Progress','ยังไม่เคย Issue','เลยกำหนด Plan'],group(p,'discipline').map(name=>{
+          const departmentNames = group(p,'discipline');
+          html += section('Progress ตามแผนก',table(['แผนก','เอกสาร','Plan Progress','Actual Progress','ยังไม่เคย Issue','เลยกำหนด Plan'],departmentNames.map(name=>{
             const rows=p.filter(row=>row.discipline===name), missed=rows.filter(notIssued);
             return [name,rows.length,pct(average(rows,'plan')),pct(average(rows,'actual')),missed.length,missed.filter(row=>row.planIssue && row.planIssue<referenceDate).length];
-          })));
+          }),{cellClass:(row,i,j)=>j===3 && behindPlan(p.filter(item=>item.discipline===departmentNames[i])) || j===5 && row[5]>0}));
         }else{
-          html += section('รายการเอกสาร Discipline PM',table(['Doc No','ชื่อเอกสาร','ผู้จัดทำ','Actual Issue','For Review','For Con','Plan Progress','Actual Progress'],p.map(row=>[row.doc,row.name,row.creator,row.actualIssue,row.reviewStatus,row.conStatus,pct(row.plan || 0),pct(row.actual || 0)])));
+          html += section('รายการเอกสาร Discipline PM',table(['Doc No','ชื่อเอกสาร','ผู้จัดทำ','Actual Issue','For Review','For Con','Plan Progress','Actual Progress'],p.map(row=>[row.doc,row.name,row.creator,row.actualIssue,row.reviewStatus,row.conStatus,pct(row.plan || 0),pct(row.actual || 0)]),{rowClass:(row,i)=>m.overdueIssue.includes(p[i]),cellClass:(row,i,j)=>j===7 && behindPlan([p[i]])}));
         }
         const statuses=['Completed','Rejected','Lead Discipline','External Reviewer','-'];
         html += section('สถานะ For Review / For Con',table(['สถานะ','For Review','For Con'],statuses.concat(['อื่น ๆ']).map(status=>{
@@ -192,7 +228,7 @@
           const count=key=>latest.filter(row=>code==='อื่น ๆ' ? !['A1','A2',''].includes(norm(row[key])) && norm(row[key])!=='-' : code==='-' ? ['', '-'].includes(norm(row[key])) : norm(row[key])===code).length;
           return [code,count('pmCode'),count('externalCode')];
         }).concat([['รวม',latestCount,latestCount]])));
-        html += section('Pending ตามผู้รับผิดชอบ',table(['ผู้รับผิดชอบ','Pending','เกินกำหนด'],group(pending,'person').map(name=>[name,pending.filter(row=>row.person===name).length,m.overduePending.filter(row=>row.person===name).length])));
+        html += section('Pending ตามผู้รับผิดชอบ',table(['ผู้รับผิดชอบ','Pending','เกินกำหนด'],group(pending,'person').map(name=>[name,pending.filter(row=>row.person===name).length,m.overduePending.filter(row=>row.person===name).length]),{cellClass:(row,i,j)=>j===2 && row[2]>0}));
         html += section('รายการเอกสาร Pending แยกตามผู้รับผิดชอบ',
           group(pending,'person').map(name=>{
             const rows = pending.filter(row=>row.person===name);
@@ -200,13 +236,14 @@
               table(['Doc No','ชื่อเอกสาร','สถานะ','Issued to Backspace','Internal Due Date','Internal Approved','External Due Date','External Approved','เกินกำหนด'],rows.map(row=>[
                 row.doc,row.name,row.status,row.issue,row.due,row.approved,row.externalDue,row.externalApproved,
                 m.overduePending.includes(row) ? 'เกินกำหนด' : '-'
-              ]));
+              ]),{rowClass:(row,i)=>m.overduePending.includes(rows[i]),cellClass:(row,i,j)=>j===8 && m.overduePending.includes(rows[i])});
           }).join('') || '<div class="dash-empty">ไม่พบรายการ Pending</div>');
         html += section('ตามผู้จัดทำ (Doc Creator)',table(['ผู้จัดทำ','เอกสาร','ยังไม่เคย Issue','Actual Progress'],group(p,'creator').map(name=>{const rows=p.filter(row=>row.creator===name);return [name,rows.length,rows.filter(notIssued).length,pct(average(rows,'actual'))];})));
-        html += section('รายการเอกสารที่ยังไม่เคย Issue to Backspace',table(['Doc No','ชื่อเอกสาร','แผนก','ผู้จัดทำ','Plan Issue','For Review','For Con','Plan Progress','Actual Progress'],unissued.map(row=>[row.doc,row.name,row.discipline,row.creator,row.planIssue,row.reviewStatus,row.conStatus,pct(row.plan || 0),pct(row.actual || 0)])));
+        html += section('รายการเอกสารที่ยังไม่เคย Issue to Backspace',table(['Doc No','ชื่อเอกสาร','แผนก','ผู้จัดทำ','Plan Issue','For Review','For Con','Plan Progress','Actual Progress','สถานะ Plan Issue'],unissued.map(row=>[row.doc,row.name,row.discipline,row.creator,row.planIssue,row.reviewStatus,row.conStatus,pct(row.plan || 0),pct(row.actual || 0),m.overdueIssue.includes(row) ? 'เกินกำหนด' : row.planIssue ? 'ยังไม่เกินกำหนด' : 'ไม่ระบุแผน']),{rowClass:(row,i)=>m.overdueIssue.includes(unissued[i]),cellClass:(row,i,j)=>j===9 && m.overdueIssue.includes(unissued[i]) || j===8 && behindPlan([unissued[i]])}));
         html += section('เอกสารที่ PM อนุมัติแล้ว (A1/A2) พร้อม Revision ล่าสุด',table(['Doc No','ชื่อเอกสาร','Revision','PM Status','PM Approved Date','External Status','External Approved Date','Document Status'],m.approved.map(row=>[row.doc,row.name,row.revision,row.pmCode,row.pmDate,row.externalCode,row.externalDate,row.status])));
-        if(isPm) html += section('รายการเอกสาร PM ที่ Pending',table(['Doc No','ชื่อเอกสาร','ผู้รับผิดชอบ','สถานะ','Internal Due Date','Internal Approved','External Due Date','External Approved'],pending.map(row=>[row.doc,row.name,row.person,row.status,row.due,row.approved,row.externalDue,row.externalApproved])));
+        if(isPm) html += section('รายการเอกสาร PM ที่ Pending',table(['Doc No','ชื่อเอกสาร','ผู้รับผิดชอบ','สถานะ','Internal Due Date','Internal Approved','External Due Date','External Approved'],pending.map(row=>[row.doc,row.name,row.person,row.status,row.due,row.approved,row.externalDue,row.externalApproved]),{rowClass:(row,i)=>m.overduePending.includes(pending[i])}));
       }
+      html += '</div>';
       container.innerHTML=html;
       container.querySelector('#ed2Main').addEventListener('click',()=>{isPm=false;draw();});
       container.querySelector('#ed2Pm').addEventListener('click',()=>{isPm=true;draw();});

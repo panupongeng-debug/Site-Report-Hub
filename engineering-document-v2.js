@@ -119,6 +119,9 @@
   function render(container, context){
     let payload = null, fileName = '', importedAt = '', selected = null, selectedName = '', busy = false;
     let isPm = false, referenceDate = context.todayISO();
+    const defaultStart = new Date(referenceDate + 'T00:00:00Z');
+    defaultStart.setUTCDate(defaultStart.getUTCDate() - 7);
+    let approvalStart = defaultStart.toISOString().slice(0,10), approvalEnd = referenceDate;
     const esc = context.escapeHtml;
     const cell = value => esc(value == null || value === '' ? '-' : String(value));
     const group = (rows, key) => Array.from(new Set(rows.map(row=>text(row[key])).filter(Boolean)));
@@ -246,10 +249,21 @@
           (missingRevisions ? '<div class="dash-note ed2-alert">บางรายการไม่มีข้อมูล Revision ใน snapshot กรุณานำเข้าไฟล์ Summary Eng ใหม่เพื่อให้ตรวจสอบได้</div>' : '') +
           `<h4 style="margin:12px 0 8px;">For Review: Rejected (${rejectedReview.length} รายการ)</h4>${rejectedTable(rejectedReview)}` +
           `<h4 style="margin:12px 0 8px;">For Con: Rejected (${rejectedCon.length} รายการ)</h4>${rejectedTable(rejectedCon)}`);
+        const approvalRangeValid = !approvalStart || !approvalEnd || approvalStart <= approvalEnd;
+        const approvedInRange = m.approved.filter(row=>row.pmDate &&
+          (!approvalStart || row.pmDate >= approvalStart) && (!approvalEnd || row.pmDate <= approvalEnd));
         html += section('สถานะการอนุมัติของ PM (A1/A2, Rev ล่าสุด)',kpis([
           ['เอกสารทั้งหมด',p.length],['PM อนุมัติแล้ว',approvedCount],['ยังไม่อนุมัติ',p.length-approvedCount],
           ['อยู่ใน Rev แต่ยังไม่อนุมัติ',latestCount-approvedCount],['ยังไม่ส่งเข้า Rev',p.length-latestCount],['% อนุมัติแล้ว',pctOf(approvedCount,p.length)]
-        ]));
+        ]) + `<h4 style="margin:16px 0 8px;">รายการเอกสารที่ PM อนุมัติแล้ว (A1/A2, Revision ล่าสุด)</h4>
+          <div class="db-toolbar">
+            <label>วันที่เริ่ม <input id="ed2ApprovalStart" type="date" value="${esc(approvalStart)}"></label>
+            <label>วันที่สิ้นสุด <input id="ed2ApprovalEnd" type="date" value="${esc(approvalEnd)}"></label>
+          </div>
+          <div class="dash-note">กรองตาม PM Approved Date รวมวันเริ่มและวันสิ้นสุด · เว้นว่างเพื่อไม่จำกัดด้านนั้น · ไม่รวมรายการที่ไม่มีวันที่อนุมัติ · ตัวเลขสรุปด้านบนไม่ถูกกรอง</div>` +
+          (approvalRangeValid
+            ? `<div class="dash-note">พบ ${approvedInRange.length} รายการ</div>` + table(['Doc No','ชื่อเอกสาร','Revision','PM Status','PM Approved Date','External Status','External Approved Date','Document Status'],approvedInRange.map(row=>[row.doc,row.name,row.revision,row.pmCode,row.pmDate,row.externalCode,row.externalDate,row.status]))
+            : '<div class="dash-note ed2-alert" role="alert">วันที่เริ่มต้องไม่หลังวันที่สิ้นสุด</div>'));
         if(!isPm){
           const departmentNames = group(p,'discipline');
           html += section('Progress ตามแผนก',table(['แผนก','เอกสาร','Plan Progress','Actual Progress','ยังไม่เคย Issue','เลยกำหนด Plan'],departmentNames.map(name=>{
@@ -283,7 +297,6 @@
           }).join('') || '<div class="dash-empty">ไม่พบรายการ Pending</div>');
         html += section('ตามผู้จัดทำ (Doc Creator)',table(['ผู้จัดทำ','เอกสาร','ยังไม่เคย Issue','Actual Progress'],group(p,'creator').map(name=>{const rows=p.filter(row=>row.creator===name);return [name,rows.length,rows.filter(notIssued).length,pct(average(rows,'actual'))];})));
         html += section('รายการเอกสารที่ยังไม่เคย Issue to Backspace',table(['Doc No','ชื่อเอกสาร','แผนก','ผู้จัดทำ','Plan Issue','For Review','For Con','Plan Progress','Actual Progress','สถานะ Plan Issue'],unissued.map(row=>[row.doc,row.name,row.discipline,row.creator,row.planIssue,effectiveStatus(row,'reviewStatus'),effectiveStatus(row,'conStatus'),pct(row.plan || 0),pct(row.actual || 0),m.overdueIssue.includes(row) ? 'เกินกำหนด' : row.planIssue ? 'ยังไม่เกินกำหนด' : 'ไม่ระบุแผน']),{rowClass:(row,i)=>m.overdueIssue.includes(unissued[i]),cellClass:(row,i,j)=>j===9 && m.overdueIssue.includes(unissued[i]) || j===8 && behindPlan([unissued[i]])}));
-        html += section('เอกสารที่ PM อนุมัติแล้ว (A1/A2) พร้อม Revision ล่าสุด',table(['Doc No','ชื่อเอกสาร','Revision','PM Status','PM Approved Date','External Status','External Approved Date','Document Status'],m.approved.map(row=>[row.doc,row.name,row.revision,row.pmCode,row.pmDate,row.externalCode,row.externalDate,row.status])));
         if(isPm) html += section('รายการเอกสาร PM ที่ Pending',table(['Doc No','ชื่อเอกสาร','ผู้รับผิดชอบ','สถานะ','Internal Due Date','Internal Approved','External Due Date','External Approved'],pending.map(row=>[row.doc,row.name,row.person,row.status,row.due,row.approved,row.externalDue,row.externalApproved]),{rowClass:(row,i)=>m.overduePending.includes(pending[i])}));
       }
       html += '</div>';
@@ -291,6 +304,10 @@
       container.querySelector('#ed2Main').addEventListener('click',()=>{isPm=false;draw();});
       container.querySelector('#ed2Pm').addEventListener('click',()=>{isPm=true;draw();});
       container.querySelector('#ed2Date').addEventListener('change',event=>{if(event.target.value){referenceDate=event.target.value;draw();}});
+      if(payload){
+        container.querySelector('#ed2ApprovalStart').addEventListener('change',event=>{approvalStart=event.target.value;draw();});
+        container.querySelector('#ed2ApprovalEnd').addEventListener('change',event=>{approvalEnd=event.target.value;draw();});
+      }
       container.querySelector('#ed2File').addEventListener('change',event=>{const file=event.target.files[0]; if(file) choose(file);});
       container.querySelector('#ed2Save').addEventListener('click',save);
     }

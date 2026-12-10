@@ -41,7 +41,8 @@
     }
     const progress = sheets['Progress all'].filter(row=>text(row[2])).map(row=>({
       doc:text(row[2]), name:text(row[3]), discipline:text(row[4]), planIssue:dateValue(row[6]),
-      actualIssue:dateValue(row[7]), reviewStatus:text(row[10]), conStatus:text(row[15]),
+      actualIssue:dateValue(row[7]), reviewRevision:text(row[5]), reviewStatus:text(row[10]),
+      conRevision:text(row[12]), conStatus:text(row[15]),
       plan:numberValue(row[17]), actual:numberValue(row[18]), creator:text(row[19])
     }));
     if(!progress.length) throw new Error('ไม่พบเอกสารในชีต Progress all');
@@ -82,10 +83,37 @@
     revisions.forEach(row=>latestByDoc.set(norm(row.doc),row));
     const latest = Array.from(latestByDoc.values());
     const approved = latest.filter(row=>['A1','A2'].includes(norm(row.pmCode)));
+    const revisionsByDoc = new Map();
+    payload.revisions.forEach(row=>{
+      const doc = norm(row.doc);
+      if(!revisionsByDoc.has(doc)) revisionsByDoc.set(doc,[]);
+      revisionsByDoc.get(doc).push(row);
+    });
+    const laterApproval = (row, revision)=>{
+      const match = text(revision).match(/^([^.]+)\.(.+)$/);
+      if(!match) return null;
+      const history = (revisionsByDoc.get(norm(row.doc)) || []).filter(item=>
+        norm(text(item.name).split(',')[0])===norm(match[1]) && text(item.revision));
+      const rejectedIndex = history.map(item=>norm(item.revision)).lastIndexOf(norm(match[2]));
+      const last = history[history.length-1];
+      return rejectedIndex >= 0 && rejectedIndex < history.length-1 &&
+        norm(last.revision)!==norm(match[2]) && ['A1','A2'].includes(norm(last.pmCode)) ? last : null;
+    };
+    const resolvedReview = new Map(), resolvedCon = new Map();
+    progress.forEach(row=>{
+      if(norm(row.reviewStatus)==='REJECTED'){
+        const approval = laterApproval(row,row.reviewRevision);
+        if(approval) resolvedReview.set(row,approval);
+      }
+      if(norm(row.conStatus)==='REJECTED'){
+        const approval = laterApproval(row,row.conRevision);
+        if(approval) resolvedCon.set(row,approval);
+      }
+    });
     const unissued = progress.filter(notIssued);
     const overdueIssue = unissued.filter(row=>row.planIssue && row.planIssue < referenceDate);
     const overduePending = pending.filter(row=>row.due && row.due < referenceDate && blank(row.approved));
-    return {progress,revisions,pending,latest,approved,unissued,overdueIssue,overduePending};
+    return {progress,revisions,pending,latest,approved,resolvedReview,resolvedCon,unissued,overdueIssue,overduePending};
   }
 
   function render(container, context){
@@ -186,7 +214,14 @@
       if(payload){
         const m=calculate(payload,isPm,referenceDate);
         const p=m.progress, latest=m.latest, pending=m.pending, unissued=m.unissued;
-        const countStatus = (key,status)=>p.filter(row=>norm(row[key])===norm(status)).length;
+        const effectiveStatus = (row,key)=>{
+          const approval = (key==='reviewStatus' ? m.resolvedReview : m.resolvedCon).get(row);
+          return approval ? 'อนุมัติแล้วหลัง Rejected' : row[key];
+        };
+        const countStatus = (key,status)=>p.filter(row=>norm(effectiveStatus(row,key))===norm(status)).length;
+        const rejectedReview = p.filter(row=>norm(effectiveStatus(row,'reviewStatus'))==='REJECTED');
+        const rejectedCon = p.filter(row=>norm(effectiveStatus(row,'conStatus'))==='REJECTED');
+        const missingRevisions = rejectedReview.some(row=>!text(row.reviewRevision)) || rejectedCon.some(row=>!text(row.conRevision));
         const pctOf = (n,total)=>pct(total ? n/total : 0);
         const latestCount = latest.length, approvedCount=m.approved.length;
         html += section('ภาพรวมแบบกราฟ',visuals(m));
@@ -199,10 +234,18 @@
         ]));
         html += section('2. Rev / Review / Issue',kpis([
           ['Rev ล่าสุด',latestCount],['Rev ก่อนหน้า',m.revisions.length-latestCount],['For Review: Completed',countStatus('reviewStatus','Completed')],
-          ['For Review: Rejected',countStatus('reviewStatus','Rejected'),countStatus('reviewStatus','Rejected') > 0],['For Con: Completed',countStatus('conStatus','Completed')],
-          ['For Con: Rejected',countStatus('conStatus','Rejected'),countStatus('conStatus','Rejected') > 0],['ยังไม่เคย Issue',unissued.length],['เลยกำหนด Plan Issue',m.overdueIssue.length,m.overdueIssue.length > 0],
+          ['For Review: Rejected',rejectedReview.length,rejectedReview.length > 0],['For Con: Completed',countStatus('conStatus','Completed')],
+          ['For Con: Rejected',rejectedCon.length,rejectedCon.length > 0],['ยังไม่เคย Issue',unissued.length],['เลยกำหนด Plan Issue',m.overdueIssue.length,m.overdueIssue.length > 0],
           ['ยังไม่ถึงกำหนด Plan',unissued.length-m.overdueIssue.length],['% ยังไม่เคย Issue',pctOf(unissued.length,p.length)],['Issue แล้ว',p.length-unissued.length]
         ]));
+        const rejectedTable = rows=>table(['Doc No','ชื่อเอกสาร','แผนก','ผู้จัดทำ','For Review','For Con'],
+          rows.map(row=>[row.doc,row.name,row.discipline,row.creator,effectiveStatus(row,'reviewStatus'),effectiveStatus(row,'conStatus')]),
+          {cellClass:(row,i,j)=>(j===4 || j===5) && norm(row[j])==='REJECTED'});
+        html += section('รายการเอกสารสถานะ Rejected',
+          '<div class="dash-note">ไม่นับ Rejected เมื่อ Revision ล่าสุดของขั้นเดียวกันใน Deliver_Rev อยู่หลัง Revision ที่ถูก Reject และ PM อนุมัติ A1/A2 แล้ว · หากไม่มีข้อมูล Revision ให้แสดง Rejected ไว้ก่อน และนำเข้าไฟล์ใหม่เพื่ออัปเดตข้อมูล · เอกสารอาจอยู่ในทั้งสองรายการ</div>' +
+          (missingRevisions ? '<div class="dash-note ed2-alert">บางรายการไม่มีข้อมูล Revision ใน snapshot กรุณานำเข้าไฟล์ Summary Eng ใหม่เพื่อให้ตรวจสอบได้</div>' : '') +
+          `<h4 style="margin:12px 0 8px;">For Review: Rejected (${rejectedReview.length} รายการ)</h4>${rejectedTable(rejectedReview)}` +
+          `<h4 style="margin:12px 0 8px;">For Con: Rejected (${rejectedCon.length} รายการ)</h4>${rejectedTable(rejectedCon)}`);
         html += section('สถานะการอนุมัติของ PM (A1/A2, Rev ล่าสุด)',kpis([
           ['เอกสารทั้งหมด',p.length],['PM อนุมัติแล้ว',approvedCount],['ยังไม่อนุมัติ',p.length-approvedCount],
           ['อยู่ใน Rev แต่ยังไม่อนุมัติ',latestCount-approvedCount],['ยังไม่ส่งเข้า Rev',p.length-latestCount],['% อนุมัติแล้ว',pctOf(approvedCount,p.length)]
@@ -214,11 +257,11 @@
             return [name,rows.length,pct(average(rows,'plan')),pct(average(rows,'actual')),missed.length,missed.filter(row=>row.planIssue && row.planIssue<referenceDate).length];
           }),{cellClass:(row,i,j)=>j===3 && behindPlan(p.filter(item=>item.discipline===departmentNames[i])) || j===5 && row[5]>0}));
         }else{
-          html += section('รายการเอกสาร Discipline PM',table(['Doc No','ชื่อเอกสาร','ผู้จัดทำ','Actual Issue','For Review','For Con','Plan Progress','Actual Progress'],p.map(row=>[row.doc,row.name,row.creator,row.actualIssue,row.reviewStatus,row.conStatus,pct(row.plan || 0),pct(row.actual || 0)]),{rowClass:(row,i)=>m.overdueIssue.includes(p[i]),cellClass:(row,i,j)=>j===7 && behindPlan([p[i]])}));
+          html += section('รายการเอกสาร Discipline PM',table(['Doc No','ชื่อเอกสาร','ผู้จัดทำ','Actual Issue','For Review','For Con','Plan Progress','Actual Progress'],p.map(row=>[row.doc,row.name,row.creator,row.actualIssue,effectiveStatus(row,'reviewStatus'),effectiveStatus(row,'conStatus'),pct(row.plan || 0),pct(row.actual || 0)]),{rowClass:(row,i)=>m.overdueIssue.includes(p[i]),cellClass:(row,i,j)=>j===7 && behindPlan([p[i]])}));
         }
-        const statuses=['Completed','Rejected','Lead Discipline','External Reviewer','-'];
+        const statuses=['Completed','Rejected','อนุมัติแล้วหลัง Rejected','Lead Discipline','External Reviewer','-'];
         html += section('สถานะ For Review / For Con',table(['สถานะ','For Review','For Con'],statuses.concat(['อื่น ๆ']).map(status=>{
-          const count=key=>status==='อื่น ๆ' ? p.filter(row=>!statuses.some(s=>norm(s)===norm(row[key]))).length : countStatus(key,status);
+          const count=key=>status==='อื่น ๆ' ? p.filter(row=>!statuses.some(s=>norm(s)===norm(effectiveStatus(row,key)))).length : countStatus(key,status);
           return [status,count('reviewStatus'),count('conStatus')];
         }).concat([['รวม',p.length,p.length]])));
         if(!isPm){
@@ -239,7 +282,7 @@
               ]),{rowClass:(row,i)=>m.overduePending.includes(rows[i]),cellClass:(row,i,j)=>j===8 && m.overduePending.includes(rows[i])});
           }).join('') || '<div class="dash-empty">ไม่พบรายการ Pending</div>');
         html += section('ตามผู้จัดทำ (Doc Creator)',table(['ผู้จัดทำ','เอกสาร','ยังไม่เคย Issue','Actual Progress'],group(p,'creator').map(name=>{const rows=p.filter(row=>row.creator===name);return [name,rows.length,rows.filter(notIssued).length,pct(average(rows,'actual'))];})));
-        html += section('รายการเอกสารที่ยังไม่เคย Issue to Backspace',table(['Doc No','ชื่อเอกสาร','แผนก','ผู้จัดทำ','Plan Issue','For Review','For Con','Plan Progress','Actual Progress','สถานะ Plan Issue'],unissued.map(row=>[row.doc,row.name,row.discipline,row.creator,row.planIssue,row.reviewStatus,row.conStatus,pct(row.plan || 0),pct(row.actual || 0),m.overdueIssue.includes(row) ? 'เกินกำหนด' : row.planIssue ? 'ยังไม่เกินกำหนด' : 'ไม่ระบุแผน']),{rowClass:(row,i)=>m.overdueIssue.includes(unissued[i]),cellClass:(row,i,j)=>j===9 && m.overdueIssue.includes(unissued[i]) || j===8 && behindPlan([unissued[i]])}));
+        html += section('รายการเอกสารที่ยังไม่เคย Issue to Backspace',table(['Doc No','ชื่อเอกสาร','แผนก','ผู้จัดทำ','Plan Issue','For Review','For Con','Plan Progress','Actual Progress','สถานะ Plan Issue'],unissued.map(row=>[row.doc,row.name,row.discipline,row.creator,row.planIssue,effectiveStatus(row,'reviewStatus'),effectiveStatus(row,'conStatus'),pct(row.plan || 0),pct(row.actual || 0),m.overdueIssue.includes(row) ? 'เกินกำหนด' : row.planIssue ? 'ยังไม่เกินกำหนด' : 'ไม่ระบุแผน']),{rowClass:(row,i)=>m.overdueIssue.includes(unissued[i]),cellClass:(row,i,j)=>j===9 && m.overdueIssue.includes(unissued[i]) || j===8 && behindPlan([unissued[i]])}));
         html += section('เอกสารที่ PM อนุมัติแล้ว (A1/A2) พร้อม Revision ล่าสุด',table(['Doc No','ชื่อเอกสาร','Revision','PM Status','PM Approved Date','External Status','External Approved Date','Document Status'],m.approved.map(row=>[row.doc,row.name,row.revision,row.pmCode,row.pmDate,row.externalCode,row.externalDate,row.status])));
         if(isPm) html += section('รายการเอกสาร PM ที่ Pending',table(['Doc No','ชื่อเอกสาร','ผู้รับผิดชอบ','สถานะ','Internal Due Date','Internal Approved','External Due Date','External Approved'],pending.map(row=>[row.doc,row.name,row.person,row.status,row.due,row.approved,row.externalDue,row.externalApproved]),{rowClass:(row,i)=>m.overduePending.includes(pending[i])}));
       }

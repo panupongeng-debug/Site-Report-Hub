@@ -986,6 +986,7 @@
 <script src="engineering-document-v2.js"></script>
 <script src="ms-project-gantt.js"></script>
 <script src="project-scurve.js"></script>
+<script src="resource-planning.js"></script>
 <script>
   // Safety Finding — รูปที่อัพโหลดไว้ก่อนหน้า (คอลัมน์ photo_urls เดิม) ให้ถือว่าอยู่ในหมวด Open Picture
   // ใช้เฉพาะกรณีที่ยังไม่มีข้อมูลใน photo_urls_open / photo_urls_close (เรคคอร์ดเก่าที่ยังไม่เคยแก้ไข)
@@ -1924,6 +1925,24 @@
   }
 
   const DASHBOARDS = [
+    {
+      id:'dash_resource_planning', label:'Resource Planning', icon:'👷', table:'resource_planning_resources',
+      computeStats(){ return []; },
+      fields:[],
+      badgeFields:[],
+      idLabel(){ return ''; },
+      async render(container){
+        ResourcePlanning.createRenderer({
+          baseUrl:SUPABASE_URL,
+          headers:HEADERS,
+          container,
+          fetchAllRows,
+          escapeHtml,
+          showToast,
+          viewOnly:viewOnlyModeActive
+        });
+      }
+    },
     {
       id:'dash_weekly_project', label:'Weekly Project Report', icon:'📈', table:'weekly_project_reports',
       computeStats(){ return []; },

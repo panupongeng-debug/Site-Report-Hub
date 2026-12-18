@@ -1,0 +1,355 @@
+(function(root){
+  'use strict';
+
+  const DAY_MS = 86400000;
+  const toDay = iso => Math.floor(Date.UTC(Number(iso.slice(0,4)), Number(iso.slice(5,7)) - 1, Number(iso.slice(8,10))) / DAY_MS);
+  const toIso = day => new Date(day * DAY_MS).toISOString().slice(0,10);
+  const addDays = (iso, amount) => toIso(toDay(iso) + amount);
+  const numberValue = value => {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : 0;
+  };
+
+  function datesBetween(start, end){
+    if(!start || !end || toDay(end) < toDay(start)) return [];
+    const days = [];
+    for(let day = toDay(start); day <= toDay(end); day++) days.push(toIso(day));
+    return days;
+  }
+
+  function mondayOf(iso){
+    const day = toDay(iso);
+    const weekday = ((day + 3) % 7 + 7) % 7;
+    return toIso(day - weekday);
+  }
+
+  function buildDailyLoad(resources, assignments, rangeStart, rangeEnd){
+    const resourceMap = new Map(resources.map(resource => [String(resource.id), resource]));
+    const load = new Map();
+    assignments.forEach(assignment=>{
+      const resourceId = String(assignment.resource_id || '');
+      if(!resourceMap.has(resourceId) || assignment.status === 'Cancelled') return;
+      const start = assignment.start_date > rangeStart ? assignment.start_date : rangeStart;
+      const end = assignment.end_date < rangeEnd ? assignment.end_date : rangeEnd;
+      datesBetween(start, end).forEach(date=>{
+        const key = resourceId + '|' + date;
+        const entry = load.get(key) || {resourceId, date, quantity:0, assignments:[]};
+        entry.quantity += numberValue(assignment.planned_qty);
+        entry.assignments.push(assignment);
+        load.set(key, entry);
+      });
+    });
+    return load;
+  }
+
+  function summarizeByWeek(resources, assignments, rangeStart, rangeEnd){
+    const loads = buildDailyLoad(resources, assignments, rangeStart, rangeEnd);
+    const weeks = [];
+    for(let start = mondayOf(rangeStart); start <= rangeEnd; start = addDays(start, 7)){
+      weeks.push({start, end:addDays(start, 6), label:new Intl.DateTimeFormat('en', {day:'2-digit',month:'short'}).format(new Date(start + 'T00:00:00Z'))});
+    }
+    return {
+      weeks,
+      rows:resources.map(resource=>{
+        const values = weeks.map(week=>{
+          const dates = datesBetween(week.start > rangeStart ? week.start : rangeStart, week.end < rangeEnd ? week.end : rangeEnd);
+          const peaks = dates.map(date => numberValue((loads.get(String(resource.id) + '|' + date) || {}).quantity));
+          const peak = peaks.length ? Math.max(...peaks) : 0;
+          const capacity = numberValue(resource.capacity);
+          return {week, peak, capacity, overloaded:capacity > 0 && peak > capacity + 1e-9};
+        });
+        return {resource, values};
+      })
+    };
+  }
+
+  function detectTaskDates(task){
+    const read = (...keys) => keys.map(key => task[key]).find(value => value != null && value !== '') || '';
+    return {
+      code:String(read('task_code','code','id')),
+      name:String(read('task_name','name','activity_name','activity')),
+      start:String(read('start_date','planned_start','forecast_start_date','start')).slice(0,10),
+      end:String(read('end_date','planned_end','forecast_end_date','finish')).slice(0,10)
+    };
+  }
+
+  const CSS = `
+    .rp-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:14px}.rp-head h2{margin:0;color:var(--charcoal);font-size:21px}.rp-head p{margin:4px 0 0;color:var(--muted);font-size:12px}
+    .rp-actions,.rp-toolbar{display:flex;gap:8px;align-items:end;flex-wrap:wrap}.rp-btn{border:1px solid var(--line);background:#fff;color:var(--charcoal);border-radius:7px;padding:8px 11px;font:700 12px var(--body);cursor:pointer}.rp-btn.primary{background:var(--amber-deep);border-color:var(--amber-deep);color:#fff}.rp-btn.danger{color:var(--danger);border-color:#FCA5A5;background:#FFF7F7}.rp-btn:disabled{opacity:.45;cursor:not-allowed}
+    .rp-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}.rp-kpi{background:#fff;border:1px solid var(--line);border-radius:9px;padding:12px}.rp-kpi b{display:block;font:800 23px var(--mono);color:var(--charcoal)}.rp-kpi span{display:block;margin-top:3px;font-size:11px;color:var(--muted)}.rp-kpi.alert b{color:var(--danger)}
+    .rp-card{background:#fff;border:1px solid var(--line);border-radius:10px;margin-bottom:14px;overflow:hidden}.rp-card-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:11px 13px;border-bottom:1px solid var(--line);background:#F8FAFC}.rp-card-head h3{margin:0;font-size:13px;color:var(--charcoal)}.rp-card-body{padding:12px}.rp-scroll{overflow:auto}
+    .rp-table{width:100%;border-collapse:collapse;font-size:12px}.rp-table th,.rp-table td{padding:8px 9px;border-bottom:1px solid #EEF1F4;text-align:left;white-space:nowrap}.rp-table th{position:sticky;top:0;background:#F8FAFC;color:var(--muted);font-size:10.5px;text-transform:uppercase;letter-spacing:.03em}.rp-table tbody tr:hover{background:#FAFCFD}.rp-table td.wrap{white-space:normal;min-width:180px}.rp-table .num{text-align:right;font-family:var(--mono)}.rp-table .actions{display:flex;gap:5px}.rp-table .icon-btn{border:1px solid var(--line);background:#fff;border-radius:5px;padding:4px 7px;cursor:pointer;font-size:11px}
+    .rp-type{display:inline-block;padding:2px 6px;border-radius:10px;background:#EEF2FF;color:#3730A3;font-size:10px;font-weight:700}.rp-status{font-size:10px;font-weight:700;color:var(--amber-deep)}.rp-inactive{opacity:.5}
+    .rp-matrix th:first-child,.rp-matrix td:first-child{position:sticky;left:0;background:#fff;z-index:2;min-width:180px}.rp-util{min-width:86px;text-align:center!important;border-left:1px solid #EEF1F4}.rp-util.good{background:#F0FDF4;color:#166534}.rp-util.near{background:#FFFBEB;color:#92400E}.rp-util.over{background:#FEF2F2;color:#B91C1C;font-weight:800}.rp-util small{display:block;font-size:9px;color:inherit;opacity:.78}
+    .rp-empty{padding:20px;text-align:center;color:var(--muted);font-size:13px}.rp-toolbar{margin-bottom:14px;padding:10px;background:#fff;border:1px solid var(--line);border-radius:9px}.rp-field{display:flex;flex-direction:column;gap:4px}.rp-field label{font-size:10.5px;color:var(--muted);font-weight:700}.rp-field input,.rp-field select,.rp-field textarea{border:1px solid var(--line);border-radius:6px;padding:7px 8px;font:12.5px var(--body);background:#fff;color:var(--ink)}.rp-field textarea{resize:vertical;min-height:64px}
+    .rp-dialog{border:0;border-radius:12px;padding:0;width:min(620px,calc(100vw - 28px));box-shadow:0 20px 60px rgba(15,23,42,.3)}.rp-dialog::backdrop{background:rgba(15,23,42,.5)}.rp-dialog-head{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}.rp-dialog-head h3{margin:0;font-size:15px}.rp-dialog-close{border:0;background:none;font-size:20px;cursor:pointer;color:var(--muted)}.rp-form{padding:16px}.rp-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.rp-form-grid .full{grid-column:1/-1}.rp-form-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.rp-form-error{display:none;margin:0 0 12px;padding:8px 10px;background:#FEF2F2;color:var(--danger);border-radius:6px;font-size:12px}.rp-form-error.show{display:block}.rp-note{font-size:11px;color:var(--muted);margin-top:7px}
+    @media(max-width:760px){.rp-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.rp-head{flex-direction:column}.rp-form-grid{grid-template-columns:1fr}.rp-form-grid .full{grid-column:auto}}
+  `;
+
+  function installCss(){
+    if(document.getElementById('resourcePlanningStyles')) return;
+    const style = document.createElement('style');
+    style.id = 'resourcePlanningStyles';
+    style.textContent = CSS;
+    document.head.appendChild(style);
+  }
+
+  function todayIso(){
+    const now = new Date();
+    return [now.getFullYear(), String(now.getMonth()+1).padStart(2,'0'), String(now.getDate()).padStart(2,'0')].join('-');
+  }
+
+  function createRenderer(options){
+    installCss();
+    const {baseUrl, headers, container, fetchAllRows, escapeHtml, showToast, viewOnly} = options;
+    const esc = value => escapeHtml(value == null ? '' : String(value));
+    let resources = [], assignments = [], tasks = [];
+    let rangeStart = mondayOf(todayIso()), rangeEnd = addDays(rangeStart, 27);
+    let activeDialog = null;
+
+    const url = table => baseUrl + '/rest/v1/' + table;
+    async function api(table, method, payload, query){
+      const response = await fetch(url(table) + (query || ''), {
+        method:method || 'GET',
+        headers:{...headers, Prefer:method === 'POST' ? 'return=representation' : 'return=minimal'},
+        body:payload === undefined ? undefined : JSON.stringify(payload)
+      });
+      if(!response.ok){
+        const detail = await response.text();
+        throw new Error(detail || ('HTTP ' + response.status));
+      }
+      return method === 'POST' ? response.json() : null;
+    }
+    function fmt(value){
+      return new Intl.NumberFormat('th-TH',{maximumFractionDigits:2}).format(numberValue(value));
+    }
+    function optionHtml(items, selected, first){
+      return (first || '') + items.map(item=>{
+        const value = item.value == null ? item : item.value;
+        const label = item.label == null ? item : item.label;
+        return `<option value="${esc(value)}" ${String(value)===String(selected)?'selected':''}>${esc(label)}</option>`;
+      }).join('');
+    }
+    async function loadData(){
+      container.innerHTML = '<div class="dash-empty">กำลังโหลด Resource Planning...</div>';
+      try{
+        [resources, assignments] = await Promise.all([
+          fetchAllRows(url('resource_planning_resources') + '?select=*&order=sort_order.asc,resource_code.asc'),
+          fetchAllRows(url('resource_planning_assignments') + '?select=*&order=start_date.asc,created_at.asc')
+        ]);
+      }catch(error){
+        container.innerHTML = `<div class="dash-empty">โหลด Resource Planning ไม่สำเร็จ: ${esc(error.message)}<br><br>กรุณารันไฟล์ <b>supabase/resource_planning.sql</b> ใน Supabase SQL Editor ก่อนใช้งานครั้งแรก</div>`;
+        return;
+      }
+      try{
+        tasks = await fetchAllRows(url('project_schedule_activities') + '?select=*&order=sort_order.asc');
+      }catch(_error){ tasks = []; }
+      render();
+    }
+    function render(){
+      const activeResources = resources.filter(resource => resource.is_active !== false);
+      const visibleAssignments = assignments.filter(item => item.status !== 'Cancelled' && item.end_date >= rangeStart && item.start_date <= rangeEnd);
+      const summary = summarizeByWeek(activeResources, visibleAssignments, rangeStart, rangeEnd);
+      const overloadDays = new Set();
+      const daily = buildDailyLoad(activeResources, visibleAssignments, rangeStart, rangeEnd);
+      activeResources.forEach(resource=>{
+        datesBetween(rangeStart, rangeEnd).forEach(date=>{
+          const row = daily.get(String(resource.id) + '|' + date);
+          if(row && numberValue(resource.capacity) > 0 && row.quantity > numberValue(resource.capacity) + 1e-9) overloadDays.add(String(resource.id)+'|'+date);
+        });
+      });
+      const days = Math.max(1, toDay(rangeEnd) - toDay(rangeStart) + 1);
+      const plannedCost = visibleAssignments.reduce((sum,item)=>{
+        const resource = resources.find(row=>String(row.id)===String(item.resource_id));
+        const overlapStart = item.start_date > rangeStart ? item.start_date : rangeStart;
+        const overlapEnd = item.end_date < rangeEnd ? item.end_date : rangeEnd;
+        return sum + (overlapEnd >= overlapStart ? datesBetween(overlapStart, overlapEnd).length : 0) * numberValue(item.planned_qty) * numberValue(resource && resource.daily_cost);
+      },0);
+      container.innerHTML = `
+        <div class="rp-head">
+          <div><h2>Resource Planning</h2><p>วางแผนกำลังคน เครื่องจักร และผู้รับเหมา พร้อมตรวจ Capacity แบบรายวัน</p></div>
+          <div class="rp-actions">${viewOnly?'':`<button class="rp-btn primary" id="rpAddAssignment">+ Assign Resource</button><button class="rp-btn" id="rpAddResource">+ New Resource</button>`}</div>
+        </div>
+        <div class="rp-toolbar">
+          <div class="rp-field"><label>Start</label><input id="rpRangeStart" type="date" value="${esc(rangeStart)}"></div>
+          <div class="rp-field"><label>End</label><input id="rpRangeEnd" type="date" value="${esc(rangeEnd)}"></div>
+          <button class="rp-btn" id="rpApplyRange">Apply</button>
+          <button class="rp-btn" id="rpThisMonth">This Month</button>
+          <span class="rp-note">${days} วัน · คำนวณทับซ้อนแบบรายวัน</span>
+        </div>
+        <div class="rp-kpis">
+          <div class="rp-kpi"><b>${activeResources.length}</b><span>Active Resources</span></div>
+          <div class="rp-kpi"><b>${visibleAssignments.length}</b><span>Assignments in Range</span></div>
+          <div class="rp-kpi ${overloadDays.size?'alert':''}"><b>${overloadDays.size}</b><span>Over-capacity Days</span></div>
+          <div class="rp-kpi"><b>฿${fmt(plannedCost)}</b><span>Estimated Resource Cost</span></div>
+        </div>
+        <div class="rp-card">
+          <div class="rp-card-head"><h3>Weekly Capacity — Peak per Day</h3><span class="rp-note">แดง = เกิน Capacity · เหลือง = ใช้ตั้งแต่ 80%</span></div>
+          <div class="rp-scroll">${renderMatrix(summary)}</div>
+        </div>
+        <div class="rp-card">
+          <div class="rp-card-head"><h3>Assignments (${visibleAssignments.length})</h3></div>
+          <div class="rp-scroll">${renderAssignments(visibleAssignments)}</div>
+        </div>
+        <div class="rp-card">
+          <div class="rp-card-head"><h3>Resource Master (${resources.length})</h3></div>
+          <div class="rp-scroll">${renderResources()}</div>
+        </div>
+      `;
+      bindEvents();
+    }
+    function renderMatrix(summary){
+      if(!summary.rows.length) return '<div class="rp-empty">ยังไม่มี Resource — เพิ่ม Resource ก่อนเริ่มวางแผน</div>';
+      const header = summary.weeks.map(week=>`<th class="rp-util">${esc(week.label)}<small>${esc(week.end.slice(5))}</small></th>`).join('');
+      const body = summary.rows.map(({resource,values})=>`
+        <tr><td><b>${esc(resource.name)}</b><br><span class="rp-type">${esc(resource.resource_type)}</span> ${esc(resource.unit)} · Cap ${fmt(resource.capacity)}</td>
+          ${values.map(value=>{
+            const ratio = value.capacity > 0 ? value.peak / value.capacity : 0;
+            const cls = value.overloaded ? 'over' : ratio >= .8 ? 'near' : 'good';
+            return `<td class="rp-util ${cls}">${fmt(value.peak)} / ${fmt(value.capacity)}<small>${Math.round(ratio*100)}%</small></td>`;
+          }).join('')}
+        </tr>`).join('');
+      return `<table class="rp-table rp-matrix"><thead><tr><th>Resource</th>${header}</tr></thead><tbody>${body}</tbody></table>`;
+    }
+    function renderAssignments(rows){
+      if(!rows.length) return '<div class="rp-empty">ไม่มี Assignment ในช่วงที่เลือก</div>';
+      const byId = new Map(resources.map(resource=>[String(resource.id),resource]));
+      return `<table class="rp-table"><thead><tr><th>Resource</th><th>Activity</th><th>Start</th><th>End</th><th class="num">Qty/Day</th><th>Status</th><th>Notes</th>${viewOnly?'':'<th></th>'}</tr></thead><tbody>${rows.map(item=>{
+        const resource = byId.get(String(item.resource_id)) || {};
+        return `<tr><td><b>${esc(resource.name || 'Missing resource')}</b><br><small>${esc(resource.resource_code || '')}</small></td><td class="wrap">${esc(item.activity_name || item.task_code || '-')}<br><small>${esc(item.task_code || '')}</small></td><td>${esc(item.start_date)}</td><td>${esc(item.end_date)}</td><td class="num">${fmt(item.planned_qty)} ${esc(resource.unit || '')}</td><td><span class="rp-status">${esc(item.status)}</span></td><td class="wrap">${esc(item.notes)}</td>${viewOnly?'':`<td><div class="actions"><button class="icon-btn rp-edit-assignment" data-id="${esc(item.id)}">แก้ไข</button><button class="icon-btn rp-delete-assignment" data-id="${esc(item.id)}">ลบ</button></div></td>`}</tr>`;
+      }).join('')}</tbody></table>`;
+    }
+    function renderResources(){
+      if(!resources.length) return '<div class="rp-empty">ยังไม่มีข้อมูล Resource Master</div>';
+      return `<table class="rp-table"><thead><tr><th>Code</th><th>Name</th><th>Type</th><th class="num">Capacity</th><th>Unit</th><th class="num">Cost/Day</th><th>Active</th><th>Notes</th>${viewOnly?'':'<th></th>'}</tr></thead><tbody>${resources.map(item=>`<tr class="${item.is_active===false?'rp-inactive':''}"><td><b>${esc(item.resource_code)}</b></td><td class="wrap">${esc(item.name)}</td><td><span class="rp-type">${esc(item.resource_type)}</span></td><td class="num">${fmt(item.capacity)}</td><td>${esc(item.unit)}</td><td class="num">${fmt(item.daily_cost)}</td><td>${item.is_active===false?'No':'Yes'}</td><td class="wrap">${esc(item.notes)}</td>${viewOnly?'':`<td><div class="actions"><button class="icon-btn rp-edit-resource" data-id="${esc(item.id)}">แก้ไข</button><button class="icon-btn rp-delete-resource" data-id="${esc(item.id)}">ลบ</button></div></td>`}</tr>`).join('')}</tbody></table>`;
+    }
+    function bindEvents(){
+      document.getElementById('rpApplyRange').addEventListener('click',()=>{
+        const start = document.getElementById('rpRangeStart').value, end = document.getElementById('rpRangeEnd').value;
+        if(!start || !end || end < start){ showToast('ช่วงวันที่ไม่ถูกต้อง',true); return; }
+        rangeStart = start; rangeEnd = end; render();
+      });
+      document.getElementById('rpThisMonth').addEventListener('click',()=>{
+        const now = new Date(), y = now.getFullYear(), m = now.getMonth();
+        rangeStart = toIso(Math.floor(Date.UTC(y,m,1)/DAY_MS)); rangeEnd = toIso(Math.floor(Date.UTC(y,m+1,0)/DAY_MS)); render();
+      });
+      const addAssignment = document.getElementById('rpAddAssignment');
+      if(addAssignment) addAssignment.addEventListener('click',()=>openAssignmentDialog());
+      const addResource = document.getElementById('rpAddResource');
+      if(addResource) addResource.addEventListener('click',()=>openResourceDialog());
+      container.querySelectorAll('.rp-edit-resource').forEach(button=>button.addEventListener('click',()=>openResourceDialog(resources.find(row=>String(row.id)===button.dataset.id))));
+      container.querySelectorAll('.rp-delete-resource').forEach(button=>button.addEventListener('click',()=>deleteRecord('resource_planning_resources', button.dataset.id, 'ลบ Resource นี้?')));
+      container.querySelectorAll('.rp-edit-assignment').forEach(button=>button.addEventListener('click',()=>openAssignmentDialog(assignments.find(row=>String(row.id)===button.dataset.id))));
+      container.querySelectorAll('.rp-delete-assignment').forEach(button=>button.addEventListener('click',()=>deleteRecord('resource_planning_assignments', button.dataset.id, 'ลบ Assignment นี้?')));
+    }
+    function closeDialog(){
+      if(activeDialog){ activeDialog.close(); activeDialog.remove(); activeDialog = null; }
+    }
+    function openDialog(title, formHtml){
+      closeDialog();
+      activeDialog = document.createElement('dialog');
+      activeDialog.className = 'rp-dialog';
+      activeDialog.innerHTML = `<div class="rp-dialog-head"><h3>${esc(title)}</h3><button class="rp-dialog-close" type="button" aria-label="Close">×</button></div>${formHtml}`;
+      document.body.appendChild(activeDialog);
+      activeDialog.querySelector('.rp-dialog-close').addEventListener('click',closeDialog);
+      activeDialog.addEventListener('cancel',event=>{event.preventDefault();closeDialog();});
+      activeDialog.showModal();
+      return activeDialog;
+    }
+    function openResourceDialog(record){
+      const value = record || {resource_code:'',name:'',resource_type:'Labor',capacity:1,unit:'person',daily_cost:0,is_active:true,sort_order:0,notes:''};
+      const dialog = openDialog(record?'Edit Resource':'New Resource',`
+        <form class="rp-form" id="rpResourceForm"><div class="rp-form-error" id="rpDialogError"></div><div class="rp-form-grid">
+          <div class="rp-field"><label>Resource Code *</label><input name="resource_code" required value="${esc(value.resource_code)}"></div>
+          <div class="rp-field"><label>Resource Name *</label><input name="name" required value="${esc(value.name)}"></div>
+          <div class="rp-field"><label>Type</label><select name="resource_type">${optionHtml(['Labor','Equipment','Subcontractor','Material'],value.resource_type)}</select></div>
+          <div class="rp-field"><label>Capacity / Day *</label><input name="capacity" type="number" min="0.0001" step="any" required value="${esc(value.capacity)}"></div>
+          <div class="rp-field"><label>Unit</label><input name="unit" value="${esc(value.unit)}" placeholder="person, unit, team"></div>
+          <div class="rp-field"><label>Cost / Day</label><input name="daily_cost" type="number" min="0" step="any" value="${esc(value.daily_cost)}"></div>
+          <div class="rp-field"><label>Sort Order</label><input name="sort_order" type="number" step="1" value="${esc(value.sort_order)}"></div>
+          <div class="rp-field"><label>Active</label><select name="is_active">${optionHtml([{value:'true',label:'Yes'},{value:'false',label:'No'}],String(value.is_active))}</select></div>
+          <div class="rp-field full"><label>Notes</label><textarea name="notes">${esc(value.notes)}</textarea></div>
+        </div><div class="rp-form-actions"><button class="rp-btn" type="button" data-close>ยกเลิก</button><button class="rp-btn primary" type="submit">บันทึก</button></div></form>`);
+      dialog.querySelector('[data-close]').addEventListener('click',closeDialog);
+      dialog.querySelector('form').addEventListener('submit',async event=>{
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        const payload = {
+          resource_code:String(form.get('resource_code')).trim(), name:String(form.get('name')).trim(),
+          resource_type:String(form.get('resource_type')), capacity:numberValue(form.get('capacity')),
+          unit:String(form.get('unit')).trim() || 'unit', daily_cost:numberValue(form.get('daily_cost')),
+          sort_order:parseInt(form.get('sort_order'),10) || 0, is_active:form.get('is_active') === 'true',
+          notes:String(form.get('notes')).trim() || null
+        };
+        await submitForm('resource_planning_resources', record && record.id, payload, 'บันทึก Resource แล้ว', event.currentTarget);
+      });
+    }
+    function openAssignmentDialog(record){
+      if(!resources.some(resource=>resource.is_active!==false)){ showToast('เพิ่ม Active Resource ก่อน',true); return; }
+      const value = record || {resource_id:resources.find(resource=>resource.is_active!==false).id,task_code:'',activity_name:'',start_date:rangeStart,end_date:rangeEnd,planned_qty:1,status:'Planned',notes:''};
+      const resourceOptions = resources.filter(resource=>resource.is_active!==false || String(resource.id)===String(value.resource_id)).map(resource=>({value:resource.id,label:resource.resource_code+' — '+resource.name+' ('+resource.unit+')'}));
+      const taskOptions = tasks.map(task=>{const detected = detectTaskDates(task); return {value:detected.code,label:detected.code+' — '+detected.name};});
+      const dialog = openDialog(record?'Edit Assignment':'New Assignment',`
+        <form class="rp-form" id="rpAssignmentForm"><div class="rp-form-error" id="rpDialogError"></div><div class="rp-form-grid">
+          <div class="rp-field full"><label>Resource *</label><select name="resource_id" required>${optionHtml(resourceOptions,value.resource_id)}</select></div>
+          <div class="rp-field full"><label>Activity จาก Project Schedule</label><select id="rpTaskSelect">${optionHtml(taskOptions,value.task_code,'<option value="">-- เลือก Activity หรือกรอกเองด้านล่าง --</option>')}</select></div>
+          <div class="rp-field"><label>Task Code</label><input name="task_code" value="${esc(value.task_code)}"></div>
+          <div class="rp-field"><label>Activity Name *</label><input name="activity_name" required value="${esc(value.activity_name)}"></div>
+          <div class="rp-field"><label>Start Date *</label><input name="start_date" type="date" required value="${esc(value.start_date)}"></div>
+          <div class="rp-field"><label>End Date *</label><input name="end_date" type="date" required value="${esc(value.end_date)}"></div>
+          <div class="rp-field"><label>Quantity / Day *</label><input name="planned_qty" type="number" min="0.0001" step="any" required value="${esc(value.planned_qty)}"></div>
+          <div class="rp-field"><label>Status</label><select name="status">${optionHtml(['Planned','Committed','Active','Completed','Cancelled'],value.status)}</select></div>
+          <div class="rp-field full"><label>Notes</label><textarea name="notes">${esc(value.notes)}</textarea></div>
+        </div><div class="rp-note" id="rpCapacityNote">ระบบจะตรวจโหลดรวมเทียบกับ Capacity ของ Resource เมื่อบันทึก</div>
+        <div class="rp-form-actions"><button class="rp-btn" type="button" data-close>ยกเลิก</button><button class="rp-btn primary" type="submit">บันทึก</button></div></form>`);
+      const taskSelect = dialog.querySelector('#rpTaskSelect');
+      taskSelect.addEventListener('change',()=>{
+        const task = tasks.find(item=>String(detectTaskDates(item).code)===taskSelect.value);
+        if(!task) return;
+        const detected = detectTaskDates(task), form = dialog.querySelector('form');
+        form.elements.task_code.value = detected.code;
+        form.elements.activity_name.value = detected.name;
+        if(detected.start && /^\d{4}-\d{2}-\d{2}$/.test(detected.start)) form.elements.start_date.value = detected.start;
+        if(detected.end && /^\d{4}-\d{2}-\d{2}$/.test(detected.end)) form.elements.end_date.value = detected.end;
+      });
+      dialog.querySelector('[data-close]').addEventListener('click',closeDialog);
+      dialog.querySelector('form').addEventListener('submit',async event=>{
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        if(String(form.get('end_date')) < String(form.get('start_date'))){
+          showFormError('End Date ต้องไม่น้อยกว่า Start Date'); return;
+        }
+        const payload = {
+          resource_id:String(form.get('resource_id')), task_code:String(form.get('task_code')).trim() || null,
+          activity_name:String(form.get('activity_name')).trim(), start_date:String(form.get('start_date')),
+          end_date:String(form.get('end_date')), planned_qty:numberValue(form.get('planned_qty')),
+          status:String(form.get('status')), notes:String(form.get('notes')).trim() || null
+        };
+        await submitForm('resource_planning_assignments', record && record.id, payload, 'บันทึก Assignment แล้ว', event.currentTarget);
+      });
+    }
+    function showFormError(message){
+      const element = document.getElementById('rpDialogError');
+      if(element){ element.textContent = message; element.classList.add('show'); }
+    }
+    async function submitForm(table, id, payload, success, form){
+      const submit = form.querySelector('[type="submit"]');
+      submit.disabled = true;
+      try{
+        await api(table,id?'PATCH':'POST',payload,id?'?id=eq.'+encodeURIComponent(id):'');
+        closeDialog(); showToast(success); await loadData();
+      }catch(error){ showFormError('บันทึกไม่สำเร็จ: ' + error.message); }
+      finally{ if(submit.isConnected) submit.disabled = false; }
+    }
+    async function deleteRecord(table, id, message){
+      if(!window.confirm(message)) return;
+      try{ await api(table,'DELETE',undefined,'?id=eq.'+encodeURIComponent(id)); showToast('ลบข้อมูลแล้ว'); await loadData(); }
+      catch(error){ showToast('ลบไม่สำเร็จ: ' + error.message,true); }
+    }
+    loadData();
+  }
+
+  const api = {datesBetween,buildDailyLoad,summarizeByWeek,detectTaskDates,createRenderer};
+  root.ResourcePlanning = api;
+  if(typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);

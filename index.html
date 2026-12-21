@@ -768,6 +768,7 @@
   .gantt-task-name{display:flex;align-items:center;gap:4px;min-width:0;}
   .gantt-resource-badge{flex:none;padding:1px 5px;border-radius:8px;background:#DCFCE7;color:#166534;font-size:10px;font-weight:700;}
   .gantt-weight-input{font-size:11px;padding:2px 4px;border:1px solid #C4B5FD;background:#F5F3FF;border-radius:5px;text-align:right;color:#5B21B6;font-weight:600;}
+  .gantt-label.gantt-goto-flash{background:#FEF3C7 !important;transition:background .3s;}
   .gantt-progress-input{font-size:11px;padding:2px 4px;border:1px solid var(--border);border-radius:5px;text-align:right;}
   .gantt-date-input{font-size:10px;padding:2px 3px;border:1px solid var(--border);border-radius:5px;background:#fff;}
   .gantt-duration-input{font-size:10px;padding:2px 3px;border:1px solid var(--border);border-radius:5px;text-align:right;}
@@ -7043,7 +7044,7 @@
             wbsAllDisciplineNames().map(w=>`<option value="${escapeHtml(w)}">${escapeHtml(w)}</option>`)
           ).join('');
           modal.innerHTML = `
-            <div class="modal-head"><h2>${isEditing?'✏️ แก้ไข Activity':'➕ เพิ่ม Activity ใหม่'}</h2><button class="modal-close" id="modalCloseBtn">&times;</button></div>
+            <div class="modal-head"><h2>${isEditing?'✏️ แก้ไข Activity':'➕ เพิ่ม Activity ใหม่'}</h2><div style="display:flex;gap:8px;align-items:center;">${isEditing?'<button type="button" class="btn btn-ghost" id="natGoGanttBtn" title="ไปที่ % ความคืบหน้าของ Activity นี้ใน Gantt chart">📅 Go to gantt</button>':''}<button class="modal-close" id="modalCloseBtn">&times;</button></div></div>
             <div class="form-grid">
               <div class="list-row"><label style="flex:0 0 140px;font-size:12.5px;color:var(--muted);">Activity ID *</label><input type="text" id="natCode" value="${escapeHtml(editRow?.task_code||'')}" placeholder="เช่น CON.PKG1.SPL.C.0030" style="flex:1 1 auto;min-width:0;"${keepActivityId?' readonly title="คง Activity ID เดิมเพื่อรักษาการเชื่อมโยงกับ Assignments"':''}></div>
               <div class="list-row"><label style="flex:0 0 140px;font-size:12.5px;color:var(--muted);">ชื่องาน *</label><input type="text" id="natName" value="${escapeHtml(editRow?.task_name||'')}" placeholder="ชื่อกิจกรรม" style="flex:1 1 auto;min-width:0;"></div>
@@ -7066,7 +7067,36 @@
           document.getElementById('modalCloseBtn').addEventListener('click', closeModal);
           document.getElementById('natCancelBtn').addEventListener('click', closeModal);
           document.getElementById('natSaveBtn').addEventListener('click', ()=> isEditing ? submitEditTask(editRow, keepActivityId) : submitNewTask());
+          document.getElementById('natGoGanttBtn')?.addEventListener('click', ()=> goToGanttActivity(editRow.task_code));
           if(keepActivityId) document.getElementById('natName').focus();
+        }
+
+        function goToGanttActivity(code){
+          closeModal();
+          if(schViewMode !== 'gantt'){
+            schViewMode = 'gantt';
+            const btn = document.getElementById('schViewToggleBtn');
+            btn.textContent = '✏️ Edit activities';
+            btn.classList.remove('active');
+            document.getElementById('schScurveToggleBtn').classList.remove('active');
+          }
+          const row = data.find(item=>item.task_code===code);
+          if(row && schFilters.groupBy1 !== 'none'){
+            const k1 = row[schFilters.groupBy1] || '(ไม่ระบุ)';
+            schCollapsed.delete(k1);
+            if(schFilters.groupBy2 !== 'none' && schFilters.groupBy2 !== schFilters.groupBy1){
+              schCollapsed.delete(k1 + '::' + (row[schFilters.groupBy2] || '(ไม่ระบุ)'));
+            }
+          }
+          renderGantt();
+          const input = [...document.querySelectorAll('#schGanttHost .gantt-progress-input')].find(el=>el.dataset.code===code);
+          if(!input){ showToast('ไม่พบ Activity ใน Gantt (อาจถูกกรองออก): ' + code, true); return; }
+          input.scrollIntoView({ block:'center', inline:'nearest', behavior:'smooth' });
+          const label = input.closest('.gantt-label');
+          label?.classList.add('gantt-goto-flash');
+          setTimeout(()=> label?.classList.remove('gantt-goto-flash'), 2000);
+          input.focus({ preventScroll:true });
+          input.select();
         }
 
         async function submitNewTask(){

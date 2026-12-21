@@ -762,6 +762,8 @@
   .gantt-today{position:absolute;top:0;bottom:0;width:2px;background:#DC2626;z-index:1;}
   .gantt-today .tag{position:absolute;top:-2px;left:4px;font-size:10px;font-weight:700;color:#DC2626;background:#fff;padding:0 4px;border-radius:4px;white-space:nowrap;}
   .gantt-label .name,.gantt-head-text,.gantt-label.grp span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .gantt-task-name{display:flex;align-items:center;gap:4px;min-width:0;}
+  .gantt-resource-badge{flex:none;padding:1px 5px;border-radius:8px;background:#DCFCE7;color:#166534;font-size:10px;font-weight:700;}
   .gantt-weight-input{font-size:11px;padding:2px 4px;border:1px solid #C4B5FD;background:#F5F3FF;border-radius:5px;text-align:right;color:#5B21B6;font-weight:600;}
   .gantt-progress-input{font-size:11px;padding:2px 4px;border:1px solid var(--border);border-radius:5px;text-align:right;}
   .gantt-date-input{font-size:10px;padding:2px 3px;border:1px solid var(--border);border-radius:5px;background:#fff;}
@@ -5784,6 +5786,18 @@
           subActs = await fetchAllRows(SUPABASE_URL + '/rest/v1/project_schedule_sub_activities?select=*&order=sort_order.asc');
         }catch(e){ subActs = []; } // ตารางนี้เพิ่มเข้ามาทีหลัง — ถ้ายังไม่รัน SQL ก็ไม่ต้องพัง แค่ไม่มี sub activities
 
+        const resourceTaskCodes = new Set();
+        let resourceAssignmentError = '';
+        try{
+          const resourceAssignments = await fetchAllRows(SUPABASE_URL + '/rest/v1/resource_planning_assignments?select=task_code&task_code=not.is.null&status=neq.Cancelled&order=id.asc');
+          resourceAssignments.forEach(({task_code})=>{
+            const code = task_code?.trim();
+            if(code) resourceTaskCodes.add(code);
+          });
+        }catch(e){
+          resourceAssignmentError = 'โหลดสถานะการจัดสรร Resource ไม่สำเร็จ: ' + e.message;
+        }
+
         // ประวัติ %Progress ต่อวัน (สำหรับกราฟ S-Curve) — ตารางนี้เพิ่มทีหลัง ถ้ายังไม่รัน SQL ก็ข้ามไปเงียบๆ ไม่กระทบ dashboard อื่น
         let progressHistory = [];
         try{
@@ -6191,6 +6205,7 @@
                 <button class="gantt-zoom-btn" data-zoom="quarter">ไตรมาส</button>
               </div>
             </div>
+            ${resourceAssignmentError ? `<div class="dash-empty" role="status">${escapeHtml(resourceAssignmentError)}</div>` : ''}
             <div class="gantt-legend">
               <span><i style="background:#94A3B8;"></i> Not Started</span>
               <span><i style="background:#2563EB;"></i> In Progress</span>
@@ -8112,7 +8127,10 @@
             dataRowsHtml += `<div class="gantt-label task" style="height:${TASK_ROW_H}px;">
               <div class="code-line" title="${titleAttr}">${canManageSub?`<button class="gantt-sub-toggle" data-code="${escapeHtml(r.task_code)}" title="ดู/แก้ไข/เพิ่ม Sub Activities${hasSub?' ('+subRows.length+')':''}">${subExpanded?'▾':'▸'}</button>`:''}${escapeHtml(r.task_code)}${hasSub?` <span class="sub-badge">(${subRows.length})</span>`:''}<button class="gantt-task-del-btn" data-code="${escapeHtml(r.task_code)}" data-name="${escapeHtml(r.task_name)}" title="ลบ Activity นี้ออกจากตารางงาน">🗑</button></div>
               <div class="name-line">
-                <span class="name" title="${escapeHtml(r.task_name)}">${escapeHtml(r.task_name)}</span>
+                <div class="gantt-task-name">
+                  ${resourceTaskCodes.has(String(r.task_code ?? '').trim()) ? '<span class="gantt-resource-badge" title="มี Resource ที่ผูกกับ Activity นี้" aria-label="มี Resource ที่ผูกกับ Activity นี้">Resource</span>' : ''}
+                  <span class="name" title="${escapeHtml(r.task_name)}">${escapeHtml(r.task_name)}</span>
+                </div>
                 <input type="date" class="gantt-date-input gantt-start-input" value="${escapeHtml(planDates.start || '')}" data-code="${escapeHtml(r.task_code)}" title="Start Date">
                 <input type="date" class="gantt-date-input gantt-finish-input" value="${escapeHtml(planDates.end || '')}" data-code="${escapeHtml(r.task_code)}" title="Finish Date">
                 <input type="number" class="gantt-duration-input" min="1" step="1" value="${duration}" data-code="${escapeHtml(r.task_code)}" title="Duration (วัน รวมวันเริ่มและวันจบ)">

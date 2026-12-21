@@ -170,11 +170,12 @@
         const action = importAction(importValue(row,'action'));
         const id = String(importValue(row,'id') || '').trim();
         const resource_code = String(importValue(row,'resource code','resource_code') || '').trim();
-        if(action === 'DELETE'){
-          if(!id) throw new Error('ต้องระบุ ID ของ Assignment ที่จะลบ');
-          return {action,id,resource_code};
-        }
+        const task_code = String(importValue(row,'task code','task_code') || '').trim() || null;
         const activity_name = String(importValue(row,'activity name','activity_name','activity') || '').trim();
+        if(action === 'DELETE'){
+          if(!id && !(resource_code && (task_code || activity_name))) throw new Error('ต้องระบุ Resource Code และ Task Code (หรือ Activity Name) ของ Assignment ที่จะลบ');
+          return {action,id,resource_code,task_code,activity_name};
+        }
         const start_date = importDate(importValue(row,'start date','start_date','start'));
         const end_date = importDate(importValue(row,'end date','end_date','end'));
         const status = String(importValue(row,'status') || 'Planned').trim();
@@ -182,8 +183,7 @@
         if(end_date < start_date) throw new Error('End Date ต้องไม่น้อยกว่า Start Date');
         if(!ASSIGNMENT_STATUSES.includes(status)) throw new Error('Status ต้องเป็น ' + ASSIGNMENT_STATUSES.join(', '));
         return {
-          action,id,resource_code,
-          task_code:String(importValue(row,'task code','task_code') || '').trim() || null,
+          action,id,resource_code,task_code,
           activity_name,start_date,end_date,
           planned_qty:positiveNumber(importValue(row,'quantity/day','qty/day','planned qty','planned_qty'), 'Quantity/Day', 1),
           status,notes:String(importValue(row,'notes') || '').trim() || null
@@ -192,6 +192,51 @@
         throw new Error('Assignments แถว ' + (index+2) + ': ' + error.message);
       }
     });
+  }
+  const assignmentKey = (resourceCode, taskCode, activityName) =>
+    String(resourceCode || '').trim() + '|' + (String(taskCode || '').trim() ? 'T:' + String(taskCode).trim() : 'A:' + String(activityName || '').trim());
+  const assignmentKeyLabel = row => row.resource_code + ' / ' + (row.task_code || row.activity_name);
+  // Excel ไม่มี UUID แล้ว — จับคู่ Assignment เดิมด้วย Resource Code + Task Code (หรือ Activity Name ถ้าไม่มี Task Code)
+  function resolveAssignmentImportIds(rows, assignments, resources){
+    const codeById = new Map(resources.map(row=>[String(row.id), row.resource_code]));
+    const existingByKey = new Map();
+    assignments.forEach(row=>{
+      const key = assignmentKey(codeById.get(String(row.resource_id)), row.task_code, row.activity_name);
+      if(!existingByKey.has(key)) existingByKey.set(key, []);
+      existingByKey.get(key).push(row);
+    });
+    const resolved = rows.map(row=>{
+      if(row.id) return row;
+      const key = assignmentKey(row.resource_code, row.task_code, row.activity_name);
+      const matches = existingByKey.get(key) || [];
+      if(matches.length > 1) throw new Error('มี Assignment ที่ใช้ ' + assignmentKeyLabel(row) + ' ซ้ำกัน ' + matches.length + ' รายการในระบบ — แก้ในหน้าเว็บก่อน');
+      if(matches.length === 1) return {...row, id:String(matches[0].id)};
+      if(row.action === 'DELETE') throw new Error('ไม่พบ Assignment ที่ต้องการลบ: ' + assignmentKeyLabel(row));
+      return row;
+    });
+    // ตรวจสถานะหลังนำเข้า: ทุกแถวที่บันทึก (มีหรือไม่มี ID) ต้องไม่ทำให้ Resource Code + Task Code ซ้ำกัน
+    const finalKeys = new Map(assignments.map(row=>[String(row.id), assignmentKey(codeById.get(String(row.resource_id)), row.task_code, row.activity_name)]));
+    const touched = new Map();
+    resolved.forEach((row,index)=>{
+      if(row.action === 'DELETE'){ if(row.id) finalKeys.delete(String(row.id)); return; }
+      const ref = row.id ? String(row.id) : 'new:' + index;
+      if(touched.has(ref)) throw new Error('Assignment ซ้ำในไฟล์: ' + assignmentKeyLabel(row));
+      finalKeys.set(ref, assignmentKey(row.resource_code, row.task_code, row.activity_name));
+      touched.set(ref, row);
+    });
+    const refsByKey = new Map();
+    finalKeys.forEach((key,ref)=>{
+      if(!refsByKey.has(key)) refsByKey.set(key, []);
+      refsByKey.get(key).push(ref);
+    });
+    touched.forEach((row,ref)=>{
+      const refs = refsByKey.get(finalKeys.get(ref));
+      if(refs && refs.length > 1){
+        const inFile = refs.filter(other=>touched.has(other)).length;
+        throw new Error((inFile > 1 ? 'Assignment ซ้ำในไฟล์: ' : 'Assignment ซ้ำกับข้อมูลเดิมในระบบ: ') + assignmentKeyLabel(row));
+      }
+    });
+    return resolved;
   }
 
   const CSS = `
@@ -293,7 +338,7 @@
           <div><h2>Resource Planning</h2><p>วางแผนกำลังคน เครื่องจักร และผู้รับเหมา พร้อมตรวจ Capacity แบบรายวัน</p></div>
           <div class="rp-actions">${viewOnly?'':`<button class="rp-btn primary" id="rpAddAssignment">+ Assign Resource</button><button class="rp-btn" id="rpAddResource">+ New Resource</button><button class="rp-btn" id="rpImportExcel">Import Excel</button><button class="rp-btn" id="rpExportExcel">Export Excel</button><input id="rpImportFile" type="file" accept=".xlsx,.xls" hidden>`}</div>
         </div>
-        ${viewOnly?'':'<div class="rp-import-note">Excel ใช้ 2 ชีต: <b>Resources</b> และ <b>Assignments</b> · เพิ่ม/แก้ไขโดยกรอกข้อมูล · ลบแถวโดยใส่ <b>DELETE</b> ในคอลัมน์ <b>Action</b> · Resources ระบุด้วย <b>Resource Code</b> (เปลี่ยน Code = เพิ่ม Resource ใหม่) · Assignments คง ID เดิมเพื่ออัปเดตข้อมูล</div>'}
+        ${viewOnly?'':'<div class="rp-import-note">Excel ใช้ 2 ชีต: <b>Resources</b> และ <b>Assignments</b> · เพิ่ม/แก้ไขโดยกรอกข้อมูล · ลบแถวโดยใส่ <b>DELETE</b> ในคอลัมน์ <b>Action</b> · Resources ระบุด้วย <b>Resource Code</b> · Assignments ระบุด้วย <b>Resource Code + Task Code</b> · ถ้าเปลี่ยน Code จะถือเป็นรายการใหม่ (ให้ DELETE แถวเดิม)</div>'}
         <div class="rp-toolbar">
           <div class="rp-field"><label>Start</label><input id="rpRangeStart" type="date" value="${esc(rangeStart)}"></div>
           <div class="rp-field"><label>End</label><input id="rpRangeEnd" type="date" value="${esc(rangeEnd)}"></div>
@@ -518,7 +563,7 @@
       }));
       const byResourceId = new Map(resources.map(item=>[String(item.id),item]));
       const assignmentRows = assignments.map(item=>({
-        Action:'',ID:item.id,'Resource Code':(byResourceId.get(String(item.resource_id)) || {}).resource_code || '',
+        Action:'','Resource Code':(byResourceId.get(String(item.resource_id)) || {}).resource_code || '',
         'Task Code':item.task_code || '','Activity Name':item.activity_name,'Start Date':item.start_date,'End Date':item.end_date,
         'Quantity/Day':item.planned_qty,Status:item.status,Notes:item.notes || ''
       }));
@@ -527,7 +572,7 @@
         xlsx.utils.book_append_sheet(workbook,sheet,name);
       };
       append('Resources',resourceRows,['Action','Resource Code','Name','Type','Capacity/Day','Unit','Cost/Day','Active','Sort Order','Notes']);
-      append('Assignments',assignmentRows,['Action','ID','Resource Code','Task Code','Activity Name','Start Date','End Date','Quantity/Day','Status','Notes']);
+      append('Assignments',assignmentRows,['Action','Resource Code','Task Code','Activity Name','Start Date','End Date','Quantity/Day','Status','Notes']);
       xlsx.writeFile(workbook,'resource_planning_database_' + todayIso() + '.xlsx');
       showToast('Export Excel แล้ว');
     }
@@ -555,7 +600,8 @@
         if(button.isConnected){ button.disabled = false; button.textContent = originalLabel; }
       }
     }
-    async function applyImport(resourceRows,assignmentRows){
+    async function applyImport(resourceRows,importedAssignmentRows){
+      const assignmentRows = resolveAssignmentImportIds(importedAssignmentRows, assignments, resources);
       const resourceById = new Map(resources.map(row=>[String(row.id),row]));
       const resourceByCode = new Map(resources.map(row=>[row.resource_code,row]));
       const assignmentById = new Map(assignments.map(row=>[String(row.id),row]));
@@ -642,7 +688,7 @@
     loadData();
   }
 
-  const api = {datesBetween,buildDailyLoad,summarizeByWeek,detectTaskDates,linkedAssignmentDateUpdates,parseResourceImportRows,parseAssignmentImportRows,createRenderer};
+  const api = {datesBetween,buildDailyLoad,summarizeByWeek,detectTaskDates,linkedAssignmentDateUpdates,parseResourceImportRows,parseAssignmentImportRows,resolveAssignmentImportIds,createRenderer};
   root.ResourcePlanning = api;
   if(typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

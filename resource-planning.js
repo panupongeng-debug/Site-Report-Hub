@@ -58,7 +58,8 @@
           const dailyLoads = dates.map(date=>loads.get(resourceId + '|' + date));
           const peak = dailyLoads.length ? Math.max(...dailyLoads.map(day=>day?.quantity ?? 0)) : 0;
           const overloadDays = capacity > 0 ? dailyLoads.filter(day=>day && day.quantity > capacity + 1e-9) : [];
-          return {week, peak, capacity, overloaded:overloadDays.length > 0, overloadDays};
+          const dailyTotals = dates.map((date,index)=>({date, quantity:dailyLoads[index]?.quantity ?? 0}));
+          return {week, peak, capacity, overloaded:overloadDays.length > 0, overloadDays, dailyTotals};
         });
         return {resource, values};
       })
@@ -70,18 +71,26 @@
     const end = value.week.end < rangeEnd ? value.week.end : rangeEnd;
     const dates = datesBetween(start,end);
     const overloadDates = new Set(value.overloadDays.map(day=>day.date));
+    const totals = new Map((value.dailyTotals || []).map(day=>[day.date, day.quantity]));
     const rows = new Map();
+    const seen = new Set();
     value.overloadDays.forEach(day=>day.assignments.forEach(item=>{
       const code = item.task_code?.trim();
       const key = code ? 'task:' + code : 'assignment:' + item.id;
       const name = item.activity_name || code || '-';
-      const row = rows.get(key) || {label:code && code !== name ? `${name} (${code})` : name, activeDates:new Set()};
-      dates.forEach(date=>{
-        if(date >= item.start_date && date <= item.end_date) row.activeDates.add(date);
-      });
+      const row = rows.get(key) || {key, taskCode:code || '', assignmentId:code ? '' : String(item.id), label:code && code !== name ? `${name} (${code})` : name, activeDates:new Set(), qtyByDate:new Map()};
       rows.set(key,row);
+      const itemKey = item.id != null ? String(item.id) : item;
+      if(seen.has(itemKey)) return;
+      seen.add(itemKey);
+      dates.forEach(date=>{
+        if(date >= item.start_date && date <= item.end_date){
+          row.activeDates.add(date);
+          row.qtyByDate.set(date, (row.qtyByDate.get(date) || 0) + numberValue(item.planned_qty));
+        }
+      });
     }));
-    return {days:dates.map(date=>({date,overloaded:overloadDates.has(date)})), rows:[...rows.values()]};
+    return {days:dates.map(date=>({date,overloaded:overloadDates.has(date),quantity:totals.get(date) || 0})), rows:[...rows.values()]};
   }
 
   function detectTaskDates(task){
@@ -270,6 +279,32 @@
     });
   }
 
+  // แปลงจำนวนรายวันเป็นช่วง Assignment: วันติดกันที่จำนวนเท่ากันรวมเป็น 1 ช่วง · จำนวน 0 = ไม่เข้างาน (ตัดช่วง)
+  function splitDailyQuantities(days){
+    const segments = [];
+    days.slice().sort((a,b)=>a.date.localeCompare(b.date)).forEach(({date,quantity})=>{
+      const qty = numberValue(quantity);
+      if(qty <= 0) return;
+      const last = segments[segments.length - 1];
+      if(last && last.planned_qty === qty && addDays(last.end_date,1) === date) last.end_date = date;
+      else segments.push({start_date:date, end_date:date, planned_qty:qty});
+    });
+    return segments;
+  }
+  // จับคู่ช่วงใหม่กับ Assignment เดิมตามลำดับ Start Date: ใช้แถวเดิมซ้ำ (PATCH) ก่อน ที่เกินให้เพิ่ม ที่เหลือให้ลบ
+  function planAssignmentSplit(existing, segments, template){
+    const sorted = existing.slice().sort(compareAssignmentPeriods);
+    const plan = {updates:[], inserts:[], deletes:[], unchanged:0};
+    segments.forEach((segment,index)=>{
+      const current = sorted[index];
+      if(!current){ plan.inserts.push({...template, ...segment}); return; }
+      if(current.start_date === segment.start_date && current.end_date === segment.end_date && numberValue(current.planned_qty) === segment.planned_qty) plan.unchanged++;
+      else plan.updates.push({id:current.id, ...segment});
+    });
+    plan.deletes = sorted.slice(segments.length).map(row=>row.id);
+    return plan;
+  }
+
   const CSS = `
     .rp-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:14px}.rp-head h2{margin:0;color:var(--charcoal);font-size:21px}.rp-head p{margin:4px 0 0;color:var(--muted);font-size:12px}
     .rp-actions,.rp-toolbar{display:flex;gap:8px;align-items:end;flex-wrap:wrap}.rp-btn{border:1px solid var(--line);background:#fff;color:var(--charcoal);border-radius:7px;padding:8px 11px;font:700 12px var(--body);cursor:pointer}.rp-btn.primary{background:var(--amber-deep);border-color:var(--amber-deep);color:#fff}.rp-btn.danger{color:var(--danger);border-color:#FCA5A5;background:#FFF7F7}.rp-btn:disabled{opacity:.45;cursor:not-allowed}
@@ -277,6 +312,10 @@
     .rp-card{background:#fff;border:1px solid var(--line);border-radius:10px;margin-bottom:14px;overflow:hidden}.rp-card-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 13px;border-bottom:1px solid var(--line);background:#F8FAFC}.rp-card-head h3{margin:0;font-size:13px;color:var(--charcoal)}.rp-card-body{padding:12px}.rp-scroll{overflow:auto}
     .rp-table{width:100%;border-collapse:collapse;font-size:12px}.rp-table th,.rp-table td{padding:8px 9px;border-bottom:1px solid #EEF1F4;text-align:left;white-space:nowrap}.rp-table th{position:sticky;top:0;background:#F8FAFC;color:var(--muted);font-size:10.5px;text-transform:uppercase;letter-spacing:.03em}.rp-table tbody tr:hover{background:#FAFCFD}.rp-table td.rp-cell-wrap{white-space:normal;min-width:180px}.rp-table .num{text-align:right;font-family:var(--mono)}.rp-table .actions{display:flex;gap:5px}.rp-table .icon-btn{border:1px solid var(--line);background:#fff;border-radius:5px;padding:4px 7px;cursor:pointer;font-size:11px}
     .rp-assignments th,.rp-assignments td{padding-block:3px;line-height:1.3}
+    .rp-sort-btn{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:2px;font:inherit;color:inherit;text-transform:inherit;letter-spacing:inherit}
+    .rp-sort-btn:hover,.rp-sort-btn:focus-visible{color:var(--ink);text-decoration:underline}
+    .rp-sort-ind{opacity:.55;font-size:9px}
+    th[aria-sort="ascending"] .rp-sort-ind,th[aria-sort="descending"] .rp-sort-ind{opacity:1;color:var(--ink)}
     .rp-assignment-filter{display:block;max-width:180px;margin-top:3px;padding:3px 4px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--ink);font:11px var(--body)}
     .rp-type{display:inline-block;padding:2px 6px;border-radius:10px;background:#EEF2FF;color:#3730A3;font-size:10px;font-weight:700}.rp-status{font-size:10px;font-weight:700;color:var(--amber-deep)}.rp-inactive{opacity:.5}
     .rp-matrix>thead>tr>th:first-child,.rp-matrix>tbody>tr>td:first-child{position:sticky;left:0;background:#fff;z-index:2;min-width:180px}.rp-util{min-width:86px;text-align:center!important;border-left:1px solid #EEF1F4}.rp-util.good{background:#F0FDF4;color:#166534}.rp-util.near{background:#FFFBEB;color:#92400E}.rp-util.over{background:#FEF2F2;color:#B91C1C;font-weight:800}.rp-util small{display:block;font-size:9px;color:inherit;opacity:.78}
@@ -289,7 +328,21 @@
     .rp-table .rp-overload-gantt th,.rp-table .rp-overload-gantt td{position:static;padding:3px 0;text-align:center;white-space:normal;letter-spacing:normal;text-transform:none;font-size:inherit}
     .rp-table .rp-overload-gantt th:first-child{width:50%;padding-inline:4px;text-align:left}
     .rp-table .rp-overload-gantt .rp-gantt-overday{background:#FEF2F2;color:#B91C1C}
-    .rp-overload-gantt .rp-gantt-bar{display:block;height:9px;background:#2563EB}
+    .rp-overload-gantt .rp-gantt-bar{display:block;min-height:14px;background:#2563EB;color:#fff;font:700 9.5px/14px var(--mono);text-align:center;overflow:hidden}
+    .rp-table .rp-overload-gantt tfoot th,.rp-table .rp-overload-gantt tfoot td{border-top:1px solid #CBD5E1;font-weight:700}
+    .rp-table .rp-overload-gantt .rp-gantt-total{font-family:var(--mono);color:var(--charcoal)}
+    .rp-table .rp-overload-gantt .rp-gantt-total.over{background:#FEE2E2;color:#B91C1C}
+    .rp-gantt-edit{padding:0;border:0;background:none;color:#1E40AF;font:inherit;font-weight:700;text-align:left;cursor:pointer}.rp-gantt-edit:hover{text-decoration:underline}
+    .rp-dialog.rp-dialog-wide{width:min(780px,calc(100vw - 28px))}
+    .rp-daily-fill{display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-bottom:10px}
+    .rp-daily-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;max-height:46vh;overflow-y:auto;overflow-x:hidden;padding:2px}
+    .rp-daily-grid>b{font-size:10.5px;color:var(--muted);text-align:center;position:sticky;top:0;background:#fff}
+    .rp-day{display:flex;flex-direction:column;gap:2px;min-width:0;box-sizing:border-box;padding:4px;border:1px solid #EEF1F4;border-radius:6px;font-size:10px;color:var(--muted)}
+    .rp-day input{width:100%;min-width:0;box-sizing:border-box;padding:4px;border:1px solid var(--line);border-radius:5px;font:12px var(--mono);text-align:right}
+    .rp-dialog-wide .rp-form-actions{flex-wrap:wrap}
+    .rp-day small{min-height:12px;font:9.5px var(--mono);text-align:right}.rp-day small.over{color:#B91C1C;font-weight:700}
+    .rp-day-empty{border:0}
+    .rp-daily-preview{margin-top:10px;padding:8px 10px;border:1px solid #DBEAFE;border-radius:8px;background:#EFF6FF;font-size:12px}.rp-daily-preview ol{margin:4px 0 0;padding-inline-start:20px}
     .rp-empty{padding:20px;text-align:center;color:var(--muted);font-size:13px}.rp-toolbar{margin-bottom:14px;padding:10px;background:#fff;border:1px solid var(--line);border-radius:9px}.rp-field{display:flex;flex-direction:column;gap:4px}.rp-field label{font-size:10.5px;color:var(--muted);font-weight:700}.rp-field input,.rp-field select,.rp-field textarea{border:1px solid var(--line);border-radius:6px;padding:7px 8px;font:12.5px var(--body);background:#fff;color:var(--ink)}.rp-field textarea{resize:vertical;min-height:64px}
     .rp-import-note{margin:-4px 0 14px;padding:8px 10px;border:1px solid #DBEAFE;border-radius:8px;background:#EFF6FF;color:#1E40AF;font-size:11px}
     .rp-dialog{border:0;border-radius:12px;padding:0;width:min(620px,calc(100vw - 28px));box-shadow:0 20px 60px rgba(15,23,42,.3)}.rp-dialog::backdrop{background:rgba(15,23,42,.5)}.rp-dialog-head{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}.rp-dialog-head h3{margin:0;font-size:15px}.rp-dialog-close{border:0;background:none;font-size:20px;cursor:pointer;color:var(--muted)}.rp-form{padding:16px}.rp-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.rp-form-grid .full{grid-column:1/-1}.rp-form-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.rp-form-error{display:none;margin:0 0 12px;padding:8px 10px;background:#FEF2F2;color:var(--danger);border-radius:6px;font-size:12px}.rp-form-error.show{display:block}.rp-note{font-size:11px;color:var(--muted);margin-top:7px}.rp-card-head .rp-note{margin-top:0}
@@ -316,6 +369,7 @@
     let resources = [], assignments = [], tasks = [];
     let rangeStart = mondayOf(todayIso()), rangeEnd = addDays(rangeStart, 27);
     let assignmentResourceId = '';
+    let assignmentSort = {key:'',dir:1}, assignmentSortData = [];
     let activeDialog = null;
 
     const url = table => baseUrl + '/rest/v1/' + table;
@@ -417,7 +471,7 @@
             const label = `${fmt(value.peak)} / ${fmt(value.capacity)}<small>${Math.round(ratio*100)}%</small>`;
             if(!value.overloaded) return `<td class="rp-util ${ratio >= .8 ? 'near' : 'good'}">${label}</td>`;
             const popupId = `rpOverload-${rowIndex}-${weekIndex}`;
-            return `<td class="rp-util over"><button type="button" class="rp-overload-trigger" aria-controls="${popupId}" aria-expanded="false" aria-label="${esc(`ดูงานที่เกิน Capacity: ${resource.name} (${value.week.start} ถึง ${value.week.end}) — ${fmt(value.peak)} / ${fmt(value.capacity)}`)}">${label}</button>${renderOverloadPopup(popupId,resource,value,taskCodes)}</td>`;
+            return `<td class="rp-util over" data-resource-id="${esc(resource.id)}"><button type="button" class="rp-overload-trigger" aria-controls="${popupId}" aria-expanded="false" aria-label="${esc(`ดูงานที่เกิน Capacity: ${resource.name} (${value.week.start} ถึง ${value.week.end}) — ${fmt(value.peak)} / ${fmt(value.capacity)}`)}">${label}</button>${renderOverloadPopup(popupId,resource,value,taskCodes)}</td>`;
           }).join('')}
         </tr>`).join('');
       return `<table class="rp-table rp-matrix"><thead><tr><th>Resource</th>${header}</tr></thead><tbody>${body}</tbody></table>`;
@@ -431,18 +485,22 @@
           const label = day.date + (day.overloaded ? ' — เกิน Capacity' : '');
           return `<th scope="col"${dayClass(day)} title="${label}" aria-label="${label}"><time datetime="${day.date}">${day.date.slice(8)}</time></th>`;
         }).join('')}</tr></thead>
-        <tbody>${rows.map(row=>`<tr><th scope="row">${esc(row.label)}</th>${days.map(day=>row.activeDates.has(day.date)
-          ? `<td${dayClass(day)} aria-label="มีแผนใช้ Resource"><span class="rp-gantt-bar"></span></td>`
+        <tbody>${rows.map(row=>`<tr><th scope="row">${viewOnly ? esc(row.label) : `<button type="button" class="rp-gantt-edit" data-task-code="${esc(row.taskCode)}" data-assignment-id="${esc(row.assignmentId)}" title="แก้ไขจำนวนรายวันของ Activity นี้">✎ ${esc(row.label)}</button>`}</th>${days.map(day=>row.activeDates.has(day.date)
+          ? `<td${dayClass(day)} aria-label="มีแผนใช้ Resource ${fmt(row.qtyByDate.get(day.date))}"><span class="rp-gantt-bar">${fmt(row.qtyByDate.get(day.date))}</span></td>`
           : `<td${dayClass(day)}></td>`).join('')}</tr>`).join('')}</tbody>
+        <tfoot><tr><th scope="row">รวม/วัน (Cap ${fmt(value.capacity)})</th>${days.map(day=>{
+          const over = value.capacity > 0 && day.quantity > value.capacity + 1e-9;
+          return `<td class="rp-gantt-total${over?' over':''}" title="${day.date}: ${fmt(day.quantity)} / ${fmt(value.capacity)}">${day.quantity ? fmt(day.quantity) : ''}</td>`;
+        }).join('')}</tr></tfoot>
       </table>
-      <div class="rp-note">แท่งสีน้ำเงิน = ช่วงใช้ Resource · วันที่สีแดง = เกิน Capacity</div>`;
+      <div class="rp-note">แท่งสีน้ำเงิน = ช่วงใช้ Resource (ตัวเลข = จำนวน/วัน) · แถวรวม = ทุก Assignment ของ Resource นี้ในวันนั้น · วันที่สีแดง = เกิน Capacity</div>`;
     }
     function renderOverloadPopup(id,resource,value,taskCodes){
       const unit = esc(resource.unit);
       return `<div id="${id}" class="rp-overload-popup" popover="auto" tabindex="0" role="region" aria-label="งานตามแผนในวันที่เกิน Capacity">
         <h4>${esc(resource.name)} — งานตามแผนในวันที่เกิน Capacity</h4>
         ${renderOverloadGantt(value)}
-        ${viewOnly?'':'<div class="rp-note">กดที่จำนวนเพื่อแก้ไข Assignment</div>'}
+        ${viewOnly?'':'<div class="rp-note">กดชื่อ Activity ใน Gantt เพื่อแก้จำนวนรายวัน · กดที่จำนวนด้านล่างเพื่อแก้ไข Assignment</div>'}
         ${value.overloadDays.map(day=>`
           <div class="rp-overload-day"><b><time datetime="${esc(day.date)}">${esc(day.date)}</time></b><span>${fmt(day.quantity)} / ${fmt(value.capacity)} ${unit}</span></div>
           <ul>${day.assignments.map(item=>{
@@ -480,6 +538,13 @@
         };
         popup.addEventListener('beforetoggle',event=>trigger.setAttribute('aria-expanded',String(event.newState==='open')));
         popup.addEventListener('click',async event=>{
+          const ganttEdit = event.target.closest('.rp-gantt-edit');
+          if(ganttEdit){
+            close();
+            trigger.focus({preventScroll:true});
+            openDailyQuantityDialog(cell.dataset.resourceId, ganttEdit.dataset.taskCode, ganttEdit.dataset.assignmentId);
+            return;
+          }
           const button = event.target.closest('.rp-overload-action');
           if(!button) return;
           close();
@@ -512,10 +577,14 @@
       if(!byId.has(assignmentResourceId)) assignmentResourceId = '';
       const resourceOptions = resources.map(resource=>({value:resource.id,label:resource.resource_code+' — '+resource.name}));
       const filter = `<select id="rpAssignmentResourceFilter" class="rp-assignment-filter" aria-label="กรอง Assignments ตาม Resource">${optionHtml(resourceOptions,assignmentResourceId,'<option value="">ทั้งหมด</option>')}</select>`;
-      return `<table class="rp-table rp-assignments"><thead><tr><th scope="col">Resource${filter}</th><th>Activity</th><th>Start</th><th>End</th><th class="num">Qty/Day</th><th>Status</th><th>Notes</th>${viewOnly?'':'<th></th>'}</tr></thead><tbody>${rows.map(item=>{
+      assignmentSortData = [];
+      const sortTh = (key,label,cls='')=>`<th scope="col"${cls?` class="${cls}"`:''} aria-sort="none"><button type="button" class="rp-sort-btn" data-sort-key="${key}">${label}<span class="rp-sort-ind" aria-hidden="true"></span></button>${key==='resource'?filter:''}</th>`;
+      return `<table class="rp-table rp-assignments"><thead><tr>${sortTh('resource','Resource')}${sortTh('activity','Activity')}${sortTh('start','Start')}${sortTh('end','End')}${sortTh('qty','Qty/Day','num')}${sortTh('status','Status')}${sortTh('notes','Notes')}${viewOnly?'':'<th></th>'}</tr></thead><tbody>${rows.map(item=>{
         const resource = byId.get(String(item.resource_id)) || {};
         const activity = item.activity_name || item.task_code || '-';
-        return `<tr data-resource-id="${esc(item.resource_id)}"><td><b>${esc(resource.name || 'Missing resource')}</b>${resource.resource_code?`<br><small>${esc(resource.resource_code)}</small>`:''}</td><td class="rp-cell-wrap">${esc(activity)}${item.task_code && item.task_code !== activity?`<br><small>${esc(item.task_code)}</small>`:''}</td><td>${esc(item.start_date)}</td><td>${esc(item.end_date)}</td><td class="num">${fmt(item.planned_qty)} ${esc(resource.unit || '')}</td><td><span class="rp-status">${esc(item.status)}</span></td><td class="rp-cell-wrap">${esc(item.notes)}</td>${viewOnly?'':`<td><div class="actions"><button class="icon-btn rp-edit-assignment" data-id="${esc(item.id)}">แก้ไข</button><button class="icon-btn rp-delete-assignment" data-id="${esc(item.id)}">ลบ</button></div></td>`}</tr>`;
+        const sortData = {resource:resource.resource_code || resource.name || '',activity:item.task_code || activity,start:item.start_date || '',end:item.end_date || '',qty:Number(item.planned_qty) || 0,status:item.status || '',notes:item.notes || ''};
+        const sortIndex = assignmentSortData.push(sortData) - 1;
+        return `<tr data-resource-id="${esc(item.resource_id)}" data-sort-index="${sortIndex}"><td><b>${esc(resource.name || 'Missing resource')}</b>${resource.resource_code?`<br><small>${esc(resource.resource_code)}</small>`:''}</td><td class="rp-cell-wrap">${esc(activity)}${item.task_code && item.task_code !== activity?`<br><small>${esc(item.task_code)}</small>`:''}</td><td>${esc(item.start_date)}</td><td>${esc(item.end_date)}</td><td class="num">${fmt(item.planned_qty)} ${esc(resource.unit || '')}</td><td><span class="rp-status">${esc(item.status)}</span></td><td class="rp-cell-wrap">${esc(item.notes)}</td>${viewOnly?'':`<td><div class="actions"><button class="icon-btn rp-edit-assignment" data-id="${esc(item.id)}">แก้ไข</button><button class="icon-btn rp-delete-assignment" data-id="${esc(item.id)}">ลบ</button></div></td>`}</tr>`;
       }).join('')}<tr id="rpAssignmentsEmpty" hidden><td colspan="${viewOnly?7:8}"><div class="rp-empty"></div></td></tr></tbody></table>`;
     }
     function bindAssignmentFilter(){
@@ -538,6 +607,38 @@
       };
       filter.addEventListener('change',applyFilter);
       applyFilter();
+      bindAssignmentSort();
+    }
+    function bindAssignmentSort(){
+      const table = container.querySelector('.rp-assignments');
+      if(!table) return;
+      const tbody = table.tBodies[0];
+      const empty = tbody.querySelector('#rpAssignmentsEmpty');
+      const collator = new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
+      const applySort = ()=>{
+        table.querySelectorAll('.rp-sort-btn').forEach(btn=>{
+          const active = btn.dataset.sortKey === assignmentSort.key;
+          btn.closest('th').setAttribute('aria-sort',active?(assignmentSort.dir>0?'ascending':'descending'):'none');
+          btn.querySelector('.rp-sort-ind').textContent = active?(assignmentSort.dir>0?' ▲':' ▼'):' ↕';
+        });
+        if(!assignmentSort.key) return;
+        const {key,dir} = assignmentSort;
+        const rows = [...tbody.querySelectorAll('tr[data-resource-id]')].map((row,index)=>({row,index,data:assignmentSortData[row.dataset.sortIndex] || {}}));
+        rows.sort((a,b)=>{
+          const x = a.data[key], y = b.data[key];
+          const blankX = x === '' || x == null, blankY = y === '' || y == null;
+          if(blankX !== blankY) return blankX ? 1 : -1;
+          const diff = typeof x === 'number' && typeof y === 'number' ? x - y : collator.compare(String(x),String(y));
+          return diff * dir || collator.compare(String(a.data.start),String(b.data.start)) || a.index - b.index;
+        });
+        rows.forEach(({row})=>tbody.insertBefore(row,empty));
+      };
+      table.querySelectorAll('.rp-sort-btn').forEach(btn=>btn.addEventListener('click',()=>{
+        const key = btn.dataset.sortKey;
+        assignmentSort = assignmentSort.key === key ? {key,dir:-assignmentSort.dir} : {key,dir:1};
+        applySort();
+      }));
+      applySort();
     }
     function renderResources(){
       if(!resources.length) return '<div class="rp-empty">ยังไม่มีข้อมูล Resource Master</div>';
@@ -582,6 +683,102 @@
       const record = assignments.find(row=>String(row.id)===id);
       if(!record){ showToast('ไม่พบ Assignment ที่ต้องการแก้ไข',true); return; }
       openAssignmentDialog(record);
+    }
+    function openDailyQuantityDialog(resourceId, taskCode, assignmentId){
+      const resource = resources.find(row=>String(row.id)===String(resourceId));
+      const group = assignments.filter(item=>String(item.resource_id)===String(resourceId) && item.status !== 'Cancelled' &&
+        (taskCode ? String(item.task_code || '').trim() === taskCode : String(item.id) === String(assignmentId)));
+      if(!resource || !group.length){ showToast('ไม่พบ Assignment ที่ต้องการแก้ไข',true); return; }
+      const sorted = group.slice().sort(compareAssignmentPeriods);
+      const isDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value || '');
+      const task = taskCode ? tasks.find(item=>String(detectTaskDates(item).code).trim() === taskCode) : null;
+      const taskDates = task ? detectTaskDates(task) : {};
+      const starts = sorted.map(row=>row.start_date).concat(isDate(taskDates.start) ? [taskDates.start] : []).sort();
+      const ends = sorted.map(row=>row.end_date).concat(isDate(taskDates.end) ? [taskDates.end] : []).sort();
+      const spanStart = starts[0], spanEnd = ends[ends.length - 1];
+      const dates = datesBetween(spanStart, spanEnd);
+      if(dates.length > 400){ showToast('ช่วงวันที่ยาวเกิน 400 วัน — กรุณาแก้ผ่านฟอร์ม Assignment',true); return; }
+      const own = new Map();
+      sorted.forEach(row=>datesBetween(row.start_date,row.end_date).forEach(date=>own.set(date,(own.get(date) || 0) + numberValue(row.planned_qty))));
+      const groupIds = new Set(sorted.map(row=>String(row.id)));
+      const otherLoad = buildDailyLoad([resource], assignments.filter(row=>!groupIds.has(String(row.id))), spanStart, spanEnd);
+      const other = date => otherLoad.get(String(resource.id) + '|' + date)?.quantity || 0;
+      const capacity = numberValue(resource.capacity);
+      const first = sorted[0];
+      const title = (first.activity_name || taskCode || '-') + (taskCode && taskCode !== first.activity_name ? ' (' + taskCode + ')' : '');
+      const inSpan = new Set(dates);
+      let cells = '';
+      for(let week = mondayOf(spanStart); week <= spanEnd; week = addDays(week,7)){
+        for(let offset = 0; offset < 7; offset++){
+          const date = addDays(week,offset);
+          cells += inSpan.has(date)
+            ? `<label class="rp-day"><span>${date.slice(8)}/${date.slice(5,7)}</span><input type="number" min="0" step="any" data-date="${date}" value="${own.get(date) ? esc(own.get(date)) : ''}" placeholder="0" aria-label="${date}"><small data-load="${date}"></small></label>`
+            : '<span class="rp-day rp-day-empty"></span>';
+        }
+      }
+      const dialog = openDialog('แก้จำนวนรายวัน — ' + resource.name, `
+        <form class="rp-form" id="rpDailyQtyForm"><div class="rp-form-error" id="rpDialogError"></div>
+          <div class="rp-note" style="margin:0 0 8px"><b>${esc(title)}</b> · ${esc(spanStart)} → ${esc(spanEnd)} · Capacity ${fmt(capacity)} ${esc(resource.unit || '')}/วัน${task ? ' · ช่วงรวมวันที่ของ Activity' : ''}</div>
+          <div class="rp-daily-fill">
+            <div class="rp-field"><label>จาก</label><input type="date" id="rpFillFrom" min="${spanStart}" max="${spanEnd}" value="${spanStart}"></div>
+            <div class="rp-field"><label>ถึง</label><input type="date" id="rpFillTo" min="${spanStart}" max="${spanEnd}" value="${spanEnd}"></div>
+            <div class="rp-field"><label>จำนวน/วัน</label><input type="number" id="rpFillQty" min="0" step="any" value="${esc(first.planned_qty)}"></div>
+            <button class="rp-btn" type="button" id="rpFillApply">ใส่ค่าช่วงนี้</button>
+          </div>
+          <div class="rp-daily-grid">${['จ','อ','พ','พฤ','ศ','ส','อา'].map(day=>`<b>${day}</b>`).join('')}${cells}</div>
+          <div class="rp-note">เว้นว่างหรือ 0 = ไม่เข้างาน · ตัวเลขเล็กใต้ช่อง = รวมทุก Assignment ของ Resource นี้ / Capacity (แดง = เกิน)</div>
+          <div class="rp-daily-preview" id="rpSplitPreview"></div>
+          <div class="rp-form-actions"><button class="rp-btn" type="button" data-close>ยกเลิก</button><button class="rp-btn primary" type="submit">Save &amp; Split Assignments</button></div>
+        </form>`);
+      dialog.classList.add('rp-dialog-wide');
+      const inputs = [...dialog.querySelectorAll('input[data-date]')];
+      const readDays = () => inputs.map(input=>({date:input.dataset.date, quantity:numberValue(input.value)}));
+      const template = {resource_id:first.resource_id, task_code:first.task_code || null, activity_name:first.activity_name, status:first.status || 'Planned', notes:first.notes || null};
+      const refresh = () => {
+        inputs.forEach(input=>{
+          const date = input.dataset.date, total = other(date) + numberValue(input.value);
+          const load = dialog.querySelector(`[data-load="${date}"]`);
+          load.textContent = total ? `${fmt(total)}/${fmt(capacity)}` : '';
+          load.classList.toggle('over', capacity > 0 && total > capacity + 1e-9);
+        });
+        const segments = splitDailyQuantities(readDays());
+        const plan = planAssignmentSplit(sorted, segments, template);
+        dialog.querySelector('#rpSplitPreview').innerHTML = `<b>ผลหลังบันทึก: ${segments.length} Assignment</b>` +
+          (segments.length ? '<ol>' + segments.map((seg,index)=>`<li>Seq ${index+1}: ${seg.start_date} → ${seg.end_date} · ${fmt(seg.planned_qty)} ${esc(resource.unit || '')}/วัน</li>`).join('') + '</ol>' : '<div>ไม่มีวันเข้างาน — Assignment เดิมจะถูกลบทั้งหมด</div>') +
+          `<div class="rp-note">แก้ไข ${plan.updates.length} · เพิ่ม ${plan.inserts.length} · ลบ ${plan.deletes.length} · ไม่เปลี่ยน ${plan.unchanged}</div>`;
+      };
+      dialog.addEventListener('input',event=>{ if(event.target.matches('input[data-date]')) refresh(); });
+      dialog.querySelector('#rpFillApply').addEventListener('click',()=>{
+        const from = dialog.querySelector('#rpFillFrom').value, to = dialog.querySelector('#rpFillTo').value;
+        const qty = dialog.querySelector('#rpFillQty').value;
+        if(!isDate(from) || !isDate(to) || to < from){ showFormError('ช่วงวันที่ไม่ถูกต้อง'); return; }
+        inputs.forEach(input=>{ if(input.dataset.date >= from && input.dataset.date <= to) input.value = numberValue(qty) > 0 ? qty : ''; });
+        refresh();
+      });
+      dialog.querySelector('[data-close]').addEventListener('click',closeDialog);
+      dialog.querySelector('form').addEventListener('submit',async event=>{
+        event.preventDefault();
+        if(inputs.some(input=>input.value !== '' && !(Number(input.value) >= 0))){ showFormError('จำนวนต้องไม่ติดลบ'); return; }
+        const segments = splitDailyQuantities(readDays());
+        const plan = planAssignmentSplit(sorted, segments, template);
+        if(!plan.updates.length && !plan.inserts.length && !plan.deletes.length){ closeDialog(); showToast('ไม่มีการเปลี่ยนแปลง'); return; }
+        if(!window.confirm(`บันทึกจำนวนรายวัน: ${title}\nได้ ${segments.length} Assignment\n\nแก้ไข ${plan.updates.length} · เพิ่ม ${plan.inserts.length} · ลบ ${plan.deletes.length}\n\nดำเนินการตอนนี้?`)) return;
+        const submit = event.currentTarget.querySelector('[type="submit"]');
+        submit.disabled = true;
+        try{
+          for(const {id,...values} of plan.updates) await api('resource_planning_assignments','PATCH',values,'?id=eq.'+encodeURIComponent(id));
+          for(const row of plan.inserts) await api('resource_planning_assignments','POST',row);
+          for(const id of plan.deletes) await api('resource_planning_assignments','DELETE',undefined,'?id=eq.'+encodeURIComponent(id));
+          closeDialog();
+          showToast(`บันทึกแล้ว — ${segments.length} Assignment`);
+          await loadData();
+        }catch(error){
+          closeDialog();
+          showToast('บันทึกไม่สำเร็จ (บางรายการอาจถูกบันทึกไปแล้ว — โหลดข้อมูลใหม่แล้ว): ' + error.message,true);
+          await loadData();
+        }
+      });
+      refresh();
     }
     function closeDialog(){
       if(activeDialog){ activeDialog.close(); activeDialog.remove(); activeDialog = null; }
@@ -846,7 +1043,7 @@
     loadData();
   }
 
-  const api = {datesBetween,buildDailyLoad,summarizeByWeek,buildOverloadTimeline,detectTaskDates,linkedAssignmentDateUpdates,parseResourceImportRows,parseAssignmentImportRows,resolveAssignmentImportIds,createRenderer};
+  const api = {datesBetween,buildDailyLoad,summarizeByWeek,buildOverloadTimeline,detectTaskDates,linkedAssignmentDateUpdates,parseResourceImportRows,parseAssignmentImportRows,resolveAssignmentImportIds,splitDailyQuantities,planAssignmentSplit,createRenderer};
   root.ResourcePlanning = api;
   if(typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -65,6 +65,25 @@
     };
   }
 
+  function buildOverloadTimeline(value, rangeStart, rangeEnd){
+    const start = value.week.start > rangeStart ? value.week.start : rangeStart;
+    const end = value.week.end < rangeEnd ? value.week.end : rangeEnd;
+    const dates = datesBetween(start,end);
+    const overloadDates = new Set(value.overloadDays.map(day=>day.date));
+    const rows = new Map();
+    value.overloadDays.forEach(day=>day.assignments.forEach(item=>{
+      const code = item.task_code?.trim();
+      const key = code ? 'task:' + code : 'assignment:' + item.id;
+      const name = item.activity_name || code || '-';
+      const row = rows.get(key) || {label:code && code !== name ? `${name} (${code})` : name, activeDates:new Set()};
+      dates.forEach(date=>{
+        if(date >= item.start_date && date <= item.end_date) row.activeDates.add(date);
+      });
+      rows.set(key,row);
+    }));
+    return {days:dates.map(date=>({date,overloaded:overloadDates.has(date)})), rows:[...rows.values()]};
+  }
+
   function detectTaskDates(task){
     const read = (...keys) => keys.map(key => task[key]).find(value => value != null && value !== '') || '';
     return {
@@ -174,9 +193,15 @@
         const resource_code = String(importValue(row,'resource code','resource_code') || '').trim();
         const task_code = String(importValue(row,'task code','task_code') || '').trim() || null;
         const activity_name = String(importValue(row,'activity name','activity_name','activity') || '').trim();
+        const seqRaw = importValue(row,'seq','period','segment','ช่วง','ช่วงที่');
+        let seq = null;
+        if(seqRaw !== '' && seqRaw != null){
+          seq = Number(seqRaw);
+          if(!Number.isInteger(seq) || seq < 1) throw new Error('Seq ต้องเป็นจำนวนเต็มตั้งแต่ 1 ขึ้นไป');
+        }
         if(action === 'DELETE'){
           if(!id && !(resource_code && (task_code || activity_name))) throw new Error('ต้องระบุ Resource Code และ Task Code (หรือ Activity Name) ของ Assignment ที่จะลบ');
-          return {action,id,resource_code,task_code,activity_name};
+          return {action,id,resource_code,task_code,activity_name,seq};
         }
         const start_date = importDate(importValue(row,'start date','start_date','start'));
         const end_date = importDate(importValue(row,'end date','end_date','end'));
@@ -185,7 +210,7 @@
         if(end_date < start_date) throw new Error('End Date ต้องไม่น้อยกว่า Start Date');
         if(!ASSIGNMENT_STATUSES.includes(status)) throw new Error('Status ต้องเป็น ' + ASSIGNMENT_STATUSES.join(', '));
         return {
-          action,id,resource_code,task_code,
+          action,id,resource_code,task_code,seq,
           activity_name,start_date,end_date,
           planned_qty:positiveNumber(importValue(row,'quantity/day','qty/day','planned qty','planned_qty'), 'Quantity/Day', 1),
           status,notes:String(importValue(row,'notes') || '').trim() || null
@@ -197,48 +222,52 @@
   }
   const assignmentKey = (resourceCode, taskCode, activityName) =>
     String(resourceCode || '').trim() + '|' + (String(taskCode || '').trim() ? 'T:' + String(taskCode).trim() : 'A:' + String(activityName || '').trim());
-  const assignmentKeyLabel = row => row.resource_code + ' / ' + (row.task_code || row.activity_name);
-  // Excel ไม่มี UUID แล้ว — จับคู่ Assignment เดิมด้วย Resource Code + Task Code (หรือ Activity Name ถ้าไม่มี Task Code)
-  function resolveAssignmentImportIds(rows, assignments, resources){
+  const assignmentKeyLabel = row => row.resource_code + ' / ' + (row.task_code || row.activity_name) + (row.seq ? ' / Seq ' + row.seq : '');
+  // Assignment ที่ใช้ Resource + Task เดียวกันได้หลายช่วง — Seq คือลำดับช่วงเรียงตาม Start Date (ไม่ได้เก็บในฐานข้อมูล)
+  const compareAssignmentPeriods = (a, b) =>
+    String(a.start_date || '').localeCompare(String(b.start_date || '')) ||
+    String(a.created_at || '').localeCompare(String(b.created_at || '')) ||
+    String(a.id || '').localeCompare(String(b.id || ''));
+  function assignmentSeqMap(assignments, resources){
     const codeById = new Map(resources.map(row=>[String(row.id), row.resource_code]));
-    const existingByKey = new Map();
+    const groups = new Map();
     assignments.forEach(row=>{
       const key = assignmentKey(codeById.get(String(row.resource_id)), row.task_code, row.activity_name);
-      if(!existingByKey.has(key)) existingByKey.set(key, []);
-      existingByKey.get(key).push(row);
+      if(!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(row);
     });
-    const resolved = rows.map(row=>{
+    const seqById = new Map(), countByKey = new Map();
+    groups.forEach((rows,key)=>{
+      rows.slice().sort(compareAssignmentPeriods).forEach((row,index)=>seqById.set(String(row.id), index + 1));
+      countByKey.set(key, rows.length);
+    });
+    return {seqById, countByKey, groups};
+  }
+  // Excel ไม่มี UUID แล้ว — จับคู่ Assignment เดิมด้วย Resource Code + Task Code (หรือ Activity Name) + Seq
+  function resolveAssignmentImportIds(rows, assignments, resources){
+    const {groups} = assignmentSeqMap(assignments, resources);
+    const sortedGroups = new Map([...groups].map(([key,list])=>[key, list.slice().sort(compareAssignmentPeriods)]));
+    const autoSeqByKey = new Map();
+    const usedSeqs = new Map();
+    return rows.map(row=>{
       if(row.id) return row;
       const key = assignmentKey(row.resource_code, row.task_code, row.activity_name);
-      const matches = existingByKey.get(key) || [];
-      if(matches.length > 1) throw new Error('มี Assignment ที่ใช้ ' + assignmentKeyLabel(row) + ' ซ้ำกัน ' + matches.length + ' รายการในระบบ — แก้ในหน้าเว็บก่อน');
-      if(matches.length === 1) return {...row, id:String(matches[0].id)};
-      if(row.action === 'DELETE') throw new Error('ไม่พบ Assignment ที่ต้องการลบ: ' + assignmentKeyLabel(row));
-      return row;
-    });
-    // ตรวจสถานะหลังนำเข้า: ทุกแถวที่บันทึก (มีหรือไม่มี ID) ต้องไม่ทำให้ Resource Code + Task Code ซ้ำกัน
-    const finalKeys = new Map(assignments.map(row=>[String(row.id), assignmentKey(codeById.get(String(row.resource_id)), row.task_code, row.activity_name)]));
-    const touched = new Map();
-    resolved.forEach((row,index)=>{
-      if(row.action === 'DELETE'){ if(row.id) finalKeys.delete(String(row.id)); return; }
-      const ref = row.id ? String(row.id) : 'new:' + index;
-      if(touched.has(ref)) throw new Error('Assignment ซ้ำในไฟล์: ' + assignmentKeyLabel(row));
-      finalKeys.set(ref, assignmentKey(row.resource_code, row.task_code, row.activity_name));
-      touched.set(ref, row);
-    });
-    const refsByKey = new Map();
-    finalKeys.forEach((key,ref)=>{
-      if(!refsByKey.has(key)) refsByKey.set(key, []);
-      refsByKey.get(key).push(ref);
-    });
-    touched.forEach((row,ref)=>{
-      const refs = refsByKey.get(finalKeys.get(ref));
-      if(refs && refs.length > 1){
-        const inFile = refs.filter(other=>touched.has(other)).length;
-        throw new Error((inFile > 1 ? 'Assignment ซ้ำในไฟล์: ' : 'Assignment ซ้ำกับข้อมูลเดิมในระบบ: ') + assignmentKeyLabel(row));
+      const existing = sortedGroups.get(key) || [];
+      let seq = row.seq;
+      if(!seq){
+        if(existing.length > 1) throw new Error('มี Assignment ' + assignmentKeyLabel(row) + ' ' + existing.length + ' ช่วงในระบบ — กรุณาระบุ Seq (1-' + existing.length + ')');
+        seq = (autoSeqByKey.get(key) || 0) + 1;
+        autoSeqByKey.set(key, seq);
       }
+      const resolvedRow = {...row, seq};
+      if(!usedSeqs.has(key)) usedSeqs.set(key, new Set());
+      if(usedSeqs.get(key).has(seq)) throw new Error('Assignment ซ้ำในไฟล์: ' + assignmentKeyLabel(resolvedRow));
+      usedSeqs.get(key).add(seq);
+      const match = existing[seq - 1];
+      if(match) return {...resolvedRow, id:String(match.id)};
+      if(row.action === 'DELETE') throw new Error('ไม่พบ Assignment ที่ต้องการลบ: ' + assignmentKeyLabel(resolvedRow));
+      return resolvedRow;
     });
-    return resolved;
   }
 
   const CSS = `
@@ -250,11 +279,17 @@
     .rp-assignments th,.rp-assignments td{padding-block:3px;line-height:1.3}
     .rp-assignment-filter{display:block;max-width:180px;margin-top:3px;padding:3px 4px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--ink);font:11px var(--body)}
     .rp-type{display:inline-block;padding:2px 6px;border-radius:10px;background:#EEF2FF;color:#3730A3;font-size:10px;font-weight:700}.rp-status{font-size:10px;font-weight:700;color:var(--amber-deep)}.rp-inactive{opacity:.5}
-    .rp-matrix th:first-child,.rp-matrix td:first-child{position:sticky;left:0;background:#fff;z-index:2;min-width:180px}.rp-util{min-width:86px;text-align:center!important;border-left:1px solid #EEF1F4}.rp-util.good{background:#F0FDF4;color:#166534}.rp-util.near{background:#FFFBEB;color:#92400E}.rp-util.over{background:#FEF2F2;color:#B91C1C;font-weight:800}.rp-util small{display:block;font-size:9px;color:inherit;opacity:.78}
+    .rp-matrix>thead>tr>th:first-child,.rp-matrix>tbody>tr>td:first-child{position:sticky;left:0;background:#fff;z-index:2;min-width:180px}.rp-util{min-width:86px;text-align:center!important;border-left:1px solid #EEF1F4}.rp-util.good{background:#F0FDF4;color:#166534}.rp-util.near{background:#FFFBEB;color:#92400E}.rp-util.over{background:#FEF2F2;color:#B91C1C;font-weight:800}.rp-util small{display:block;font-size:9px;color:inherit;opacity:.78}
     .rp-overload-trigger{display:block;width:100%;padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:help}
-    .rp-overload-popup{position:fixed;inset:auto;margin:0;width:min(340px,calc(100vw - 16px));max-height:min(360px,var(--rp-popup-space,calc(100vh - 16px)));overflow:auto;overscroll-behavior:contain;padding:12px;border:1px solid #FCA5A5;border-radius:8px;box-shadow:0 6px 20px #0F172A26;background:#fff;color:var(--ink);font:12px/1.45 var(--body);text-align:left;white-space:normal;overflow-wrap:anywhere}
+    .rp-overload-popup{position:fixed;inset:auto;margin:0;box-sizing:border-box;width:460px;max-width:calc(100% - 16px);max-height:min(360px,var(--rp-popup-space,calc(100vh - 16px)));overflow:auto;overscroll-behavior:contain;padding:12px;border:1px solid #FCA5A5;border-radius:8px;box-shadow:0 6px 20px #0F172A26;background:#fff;color:var(--ink);font:12px/1.45 var(--body);text-align:left;white-space:normal;overflow-wrap:anywhere}
     .rp-overload-popup h4{margin:0;color:#B91C1C;font-size:13px}.rp-overload-day{display:flex;justify-content:space-between;gap:8px;margin-top:8px;padding-top:6px;border-top:1px solid #FEE2E2}.rp-overload-popup ul{margin:3px 0 0;padding-inline-start:18px}.rp-overload-popup li+li{margin-top:3px}
     .rp-overload-action{padding:0;border:0;background:none;color:#1E40AF;font:inherit;text-decoration:underline;cursor:pointer}.rp-overload-action+.rp-overload-action{margin-inline-start:8px}
+    .rp-overload-gantt{width:100%;margin-top:8px;border-collapse:collapse;table-layout:fixed;font-size:11px}
+    .rp-overload-gantt caption{text-align:left;font-weight:700;margin-bottom:4px}
+    .rp-table .rp-overload-gantt th,.rp-table .rp-overload-gantt td{position:static;padding:3px 0;text-align:center;white-space:normal;letter-spacing:normal;text-transform:none;font-size:inherit}
+    .rp-table .rp-overload-gantt th:first-child{width:50%;padding-inline:4px;text-align:left}
+    .rp-table .rp-overload-gantt .rp-gantt-overday{background:#FEF2F2;color:#B91C1C}
+    .rp-overload-gantt .rp-gantt-bar{display:block;height:9px;background:#2563EB}
     .rp-empty{padding:20px;text-align:center;color:var(--muted);font-size:13px}.rp-toolbar{margin-bottom:14px;padding:10px;background:#fff;border:1px solid var(--line);border-radius:9px}.rp-field{display:flex;flex-direction:column;gap:4px}.rp-field label{font-size:10.5px;color:var(--muted);font-weight:700}.rp-field input,.rp-field select,.rp-field textarea{border:1px solid var(--line);border-radius:6px;padding:7px 8px;font:12.5px var(--body);background:#fff;color:var(--ink)}.rp-field textarea{resize:vertical;min-height:64px}
     .rp-import-note{margin:-4px 0 14px;padding:8px 10px;border:1px solid #DBEAFE;border-radius:8px;background:#EFF6FF;color:#1E40AF;font-size:11px}
     .rp-dialog{border:0;border-radius:12px;padding:0;width:min(620px,calc(100vw - 28px));box-shadow:0 20px 60px rgba(15,23,42,.3)}.rp-dialog::backdrop{background:rgba(15,23,42,.5)}.rp-dialog-head{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}.rp-dialog-head h3{margin:0;font-size:15px}.rp-dialog-close{border:0;background:none;font-size:20px;cursor:pointer;color:var(--muted)}.rp-form{padding:16px}.rp-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.rp-form-grid .full{grid-column:1/-1}.rp-form-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.rp-form-error{display:none;margin:0 0 12px;padding:8px 10px;background:#FEF2F2;color:var(--danger);border-radius:6px;font-size:12px}.rp-form-error.show{display:block}.rp-note{font-size:11px;color:var(--muted);margin-top:7px}.rp-card-head .rp-note{margin-top:0}
@@ -342,7 +377,7 @@
           <div><h2>Resource Planning</h2><p>วางแผนกำลังคน เครื่องจักร และผู้รับเหมา พร้อมตรวจ Capacity แบบรายวัน</p></div>
           <div class="rp-actions">${viewOnly?'':`<button class="rp-btn primary" id="rpAddAssignment">+ Assign Resource</button><button class="rp-btn" id="rpAddResource">+ New Resource</button><button class="rp-btn" id="rpImportExcel">Import Excel</button><button class="rp-btn" id="rpExportExcel">Export Excel</button><input id="rpImportFile" type="file" accept=".xlsx,.xls" hidden>`}</div>
         </div>
-        ${viewOnly?'':'<div class="rp-import-note">Excel ใช้ 2 ชีต: <b>Resources</b> และ <b>Assignments</b> · เพิ่ม/แก้ไขโดยกรอกข้อมูล · ลบแถวโดยใส่ <b>DELETE</b> ในคอลัมน์ <b>Action</b> · Resources ระบุด้วย <b>Resource Code</b> · Assignments ระบุด้วย <b>Resource Code + Task Code</b> · ถ้าเปลี่ยน Code จะถือเป็นรายการใหม่ (ให้ DELETE แถวเดิม)</div>'}
+        ${viewOnly?'':'<div class="rp-import-note">Excel ใช้ 2 ชีต: <b>Resources</b> และ <b>Assignments</b> · เพิ่ม/แก้ไขโดยกรอกข้อมูล · ลบแถวโดยใส่ <b>DELETE</b> ในคอลัมน์ <b>Action</b> · Resources ระบุด้วย <b>Resource Code</b> · Assignments ระบุด้วย <b>Resource Code + Task Code + Seq</b> (Seq = ช่วงที่ 1, 2, … เรียงตาม Start Date — ถ้า Resource เข้างานหลายช่วงใน Activity เดียวกันให้เพิ่มแถวและใส่ Seq ต่อกัน) · ถ้าเปลี่ยน Code จะถือเป็นรายการใหม่ (ให้ DELETE แถวเดิม)</div>'}
         <div class="rp-toolbar">
           <div class="rp-field"><label>Start</label><input id="rpRangeStart" type="date" value="${esc(rangeStart)}"></div>
           <div class="rp-field"><label>End</label><input id="rpRangeEnd" type="date" value="${esc(rangeEnd)}"></div>
@@ -387,10 +422,26 @@
         </tr>`).join('');
       return `<table class="rp-table rp-matrix"><thead><tr><th>Resource</th>${header}</tr></thead><tbody>${body}</tbody></table>`;
     }
+    function renderOverloadGantt(value){
+      const {days, rows} = buildOverloadTimeline(value,rangeStart,rangeEnd);
+      const dayClass = day => day.overloaded ? ' class="rp-gantt-overday"' : '';
+      return `<table class="rp-overload-gantt">
+        <caption>Gantt · ช่วงใช้ Resource ตาม Assignment</caption>
+        <thead><tr><th scope="col">Activity</th>${days.map(day=>{
+          const label = day.date + (day.overloaded ? ' — เกิน Capacity' : '');
+          return `<th scope="col"${dayClass(day)} title="${label}" aria-label="${label}"><time datetime="${day.date}">${day.date.slice(8)}</time></th>`;
+        }).join('')}</tr></thead>
+        <tbody>${rows.map(row=>`<tr><th scope="row">${esc(row.label)}</th>${days.map(day=>row.activeDates.has(day.date)
+          ? `<td${dayClass(day)} aria-label="มีแผนใช้ Resource"><span class="rp-gantt-bar"></span></td>`
+          : `<td${dayClass(day)}></td>`).join('')}</tr>`).join('')}</tbody>
+      </table>
+      <div class="rp-note">แท่งสีน้ำเงิน = ช่วงใช้ Resource · วันที่สีแดง = เกิน Capacity</div>`;
+    }
     function renderOverloadPopup(id,resource,value,taskCodes){
       const unit = esc(resource.unit);
       return `<div id="${id}" class="rp-overload-popup" popover="auto" tabindex="0" role="region" aria-label="งานตามแผนในวันที่เกิน Capacity">
         <h4>${esc(resource.name)} — งานตามแผนในวันที่เกิน Capacity</h4>
+        ${renderOverloadGantt(value)}
         ${viewOnly?'':'<div class="rp-note">กดที่จำนวนเพื่อแก้ไข Assignment</div>'}
         ${value.overloadDays.map(day=>`
           <div class="rp-overload-day"><b><time datetime="${esc(day.date)}">${esc(day.date)}</time></b><span>${fmt(day.quantity)} / ${fmt(value.capacity)} ${unit}</span></div>
@@ -668,9 +719,10 @@
         'Sort Order':item.sort_order,Notes:item.notes || ''
       }));
       const byResourceId = new Map(resources.map(item=>[String(item.id),item]));
+      const {seqById} = assignmentSeqMap(assignments, resources);
       const assignmentRows = assignments.map(item=>({
         Action:'','Resource Code':(byResourceId.get(String(item.resource_id)) || {}).resource_code || '',
-        'Task Code':item.task_code || '','Activity Name':item.activity_name,'Start Date':item.start_date,'End Date':item.end_date,
+        'Task Code':item.task_code || '',Seq:seqById.get(String(item.id)) || 1,'Activity Name':item.activity_name,'Start Date':item.start_date,'End Date':item.end_date,
         'Quantity/Day':item.planned_qty,Status:item.status,Notes:item.notes || ''
       }));
       const append = (name, rows, headers) => {
@@ -678,7 +730,7 @@
         xlsx.utils.book_append_sheet(workbook,sheet,name);
       };
       append('Resources',resourceRows,['Action','Resource Code','Name','Type','Capacity/Day','Unit','Cost/Day','Active','Sort Order','Notes']);
-      append('Assignments',assignmentRows,['Action','Resource Code','Task Code','Activity Name','Start Date','End Date','Quantity/Day','Status','Notes']);
+      append('Assignments',assignmentRows,['Action','Resource Code','Task Code','Seq','Activity Name','Start Date','End Date','Quantity/Day','Status','Notes']);
       xlsx.writeFile(workbook,'resource_planning_database_' + todayIso() + '.xlsx');
       showToast('Export Excel แล้ว');
     }
@@ -785,7 +837,7 @@
         const resource = effectiveResourceByCode.get(row.resource_code);
         const current = assignmentById.get(String(row.id));
         if(!resource && current && deletingResourceIds.has(String(current.resource_id))) continue;
-        const {action,id,resource_code,...values} = row;
+        const {action,id,resource_code,seq,...values} = row;
         const payload = {...values,resource_id:resource.id};
         if(current) await api('resource_planning_assignments','PATCH',payload,'?id=eq.'+encodeURIComponent(current.id));
         else await api('resource_planning_assignments','POST',id ? {...payload,id} : payload);
@@ -794,7 +846,7 @@
     loadData();
   }
 
-  const api = {datesBetween,buildDailyLoad,summarizeByWeek,detectTaskDates,linkedAssignmentDateUpdates,parseResourceImportRows,parseAssignmentImportRows,resolveAssignmentImportIds,createRenderer};
+  const api = {datesBetween,buildDailyLoad,summarizeByWeek,buildOverloadTimeline,detectTaskDates,linkedAssignmentDateUpdates,parseResourceImportRows,parseAssignmentImportRows,resolveAssignmentImportIds,createRenderer};
   root.ResourcePlanning = api;
   if(typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

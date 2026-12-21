@@ -717,6 +717,9 @@
   .tv-save-all-btn:hover:not(:disabled){background:#16A34A;color:#fff;}
   .tv-save-all-btn:disabled{opacity:.5;cursor:default;}
   .tv-save-all-status{font-size:12px;color:var(--muted);}
+  .tv-res-cell{display:flex;flex-wrap:wrap;gap:3px;white-space:normal;cursor:help;}
+  .tv-res-chip{padding:1px 6px;border-radius:8px;background:#DCFCE7;color:#166534;font-size:11px;font-weight:600;}
+  .tv-res-empty{color:var(--muted);}
   .tv-code{font-weight:700;font-family:monospace;}
   .tv-name{white-space:normal;min-width:220px;max-width:320px;}
   .tv-status-dot{width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:5px;}
@@ -1000,7 +1003,7 @@
 <script src="engineering-document-v2.js"></script>
 <script src="ms-project-gantt.js"></script>
 <script src="project-scurve.js"></script>
-<script src="resource-planning.js?v=20261221-9"></script>
+<script src="resource-planning.js?v=20261221-12"></script>
 <script>
   // Safety Finding — รูปที่อัพโหลดไว้ก่อนหน้า (คอลัมน์ photo_urls เดิม) ให้ถือว่าอยู่ในหมวด Open Picture
   // ใช้เฉพาะกรณีที่ยังไม่มีข้อมูลใน photo_urls_open / photo_urls_close (เรคคอร์ดเก่าที่ยังไม่เคยแก้ไข)
@@ -5788,16 +5791,42 @@
         }catch(e){ subActs = []; } // ตารางนี้เพิ่มเข้ามาทีหลัง — ถ้ายังไม่รัน SQL ก็ไม่ต้องพัง แค่ไม่มี sub activities
 
         const resourceTaskCodes = new Set();
+        const resourceSummaryByTask = new Map();
         let resourceAssignmentError = '';
         try{
-          const resourceAssignments = await fetchAllRows(SUPABASE_URL + '/rest/v1/resource_planning_assignments?select=task_code&task_code=not.is.null&status=neq.Cancelled&order=id.asc');
-          resourceAssignments.forEach(({task_code})=>{
-            const code = task_code?.trim();
-            if(code) resourceTaskCodes.add(code);
+          const [resourceAssignments, resourceList] = await Promise.all([
+            fetchAllRows(SUPABASE_URL + '/rest/v1/resource_planning_assignments?select=task_code,resource_id,planned_qty,start_date,end_date&task_code=not.is.null&status=neq.Cancelled&order=start_date.asc,id.asc'),
+            fetchAllRows(SUPABASE_URL + '/rest/v1/resource_planning_resources?select=id,name,resource_code,unit').catch(()=>[])
+          ]);
+          const resourceById = new Map(resourceList.map(res=>[String(res.id), res]));
+          resourceAssignments.forEach(item=>{
+            const code = item.task_code?.trim();
+            if(!code) return;
+            resourceTaskCodes.add(code);
+            const res = resourceById.get(String(item.resource_id)) || {};
+            const key = String(item.resource_id);
+            const byRes = resourceSummaryByTask.get(code) || new Map();
+            const entry = byRes.get(key) || { name: res.name || res.resource_code || 'Resource', unit: res.unit || '', periods: [] };
+            entry.periods.push({ qty: Number(item.planned_qty) || 0, start: item.start_date || '', end: item.end_date || '' });
+            byRes.set(key, entry);
+            resourceSummaryByTask.set(code, byRes);
           });
         }catch(e){
           resourceAssignmentError = 'โหลดสถานะการจัดสรร Resource ไม่สำเร็จ: ' + e.message;
         }
+        const resourceSummaryFor = code => Array.from((resourceSummaryByTask.get(String(code ?? '').trim()) || new Map()).values());
+        const resourceSummaryTitle = code => resourceSummaryFor(code)
+          .map(e=> e.periods.map(p=>`${e.name} ${p.qty}${e.unit?' '+e.unit:''} · ${p.start} → ${p.end}`).join('\n')).join('\n');
+        const resourceCellHtml = code => {
+          const list = resourceSummaryFor(code);
+          if(!list.length) return '<span class="tv-res-empty">—</span>';
+          const chips = list.map(e=>{
+            const qty = Math.max(...e.periods.map(p=>p.qty));
+            const periodTxt = e.periods.length > 1 ? ` · ${e.periods.length} ช่วง` : '';
+            return `<span class="tv-res-chip">👷 ${escapeHtml(e.name)}${qty?' ×'+qty:''}${periodTxt}</span>`;
+          }).join('');
+          return `<div class="tv-res-cell" title="${escapeHtml(resourceSummaryTitle(code))}">${chips}</div>`;
+        };
 
         // ประวัติ %Progress ต่อวัน (สำหรับกราฟ S-Curve) — ตารางนี้เพิ่มทีหลัง ถ้ายังไม่รัน SQL ก็ข้ามไปเงียบๆ ไม่กระทบ dashboard อื่น
         let progressHistory = [];
@@ -7344,10 +7373,11 @@
 
         let tvSortKey = 'task_code';
         let tvSortDirection = 1;
-        const tvColumnWidths = [170,260,120,110,160,180,130,100,110,130,130,150,150,110];
+        const tvColumnWidths = [170,260,200,120,110,160,180,130,100,110,130,130,150,150,110];
         const TV_TABLE_COLUMNS = [
           { label:'Activity ID', key:'task_code', selector:'.tv-code-input', type:'text' },
           { label:'ชื่องาน', key:'task_name', selector:'.tv-name-input', type:'text' },
+          { label:'Resources', key:null, selector:null, type:null },
           { label:'Package', key:'package', selector:'.tv-pkg-input', type:'text' },
           { label:'Phase', key:'discipline', selector:'.tv-disc-input', type:'text' },
           { label:'Discipline', key:'wbs_discipline', selector:'.tv-wbsdisc-input', type:'text' },
@@ -7383,6 +7413,7 @@
             return `<tr data-code="${escapeHtml(r.task_code)}" data-orig-status="${escapeHtml(r.status_code||'')}">
               <td><input type="text" class="tv-input tv-code-input" value="${escapeHtml(r.task_code)}"></td>
               <td><input type="text" class="tv-input tv-name-input" value="${escapeHtml(r.task_name||'')}"></td>
+              <td>${resourceCellHtml(r.task_code)}</td>
               <td><input type="text" class="tv-input tv-pkg-input" list="tvPkgList" value="${escapeHtml(r.package||'')}"></td>
               <td><input type="text" class="tv-input tv-disc-input" list="tvDiscList" value="${escapeHtml(r.discipline||'')}"></td>
               <td><select class="tv-input tv-wbsdisc-input">${wbsOptsHtml(r.wbs_discipline||'', r.package||'')}</select></td>
@@ -7406,9 +7437,9 @@
               <table class="tv-table">
                 <colgroup>${tvColumnWidths.map(width=>`<col style="width:${width}px;">`).join('')}</colgroup>
                 <thead><tr>
-                  ${TV_TABLE_COLUMNS.map((column,index)=>`<th${column.key?` data-sort-key="${column.key}" tabindex="0" aria-sort="none" title="คลิกเพื่อเรียงข้อมูล">`:''}${index===13?' style="position:sticky;right:0;"':''}>${column.label}${column.key?'<span class="tv-sort-indicator" aria-hidden="true">↕</span>':''}<span class="tv-col-resizer" data-col-index="${index}" title="ลากเพื่อปรับความกว้าง"></span></th>`).join('')}
+                  ${TV_TABLE_COLUMNS.map((column,index)=>`<th${column.key?` data-sort-key="${column.key}" tabindex="0" aria-sort="none" title="คลิกเพื่อเรียงข้อมูล">`:''}${index===TV_TABLE_COLUMNS.length-1?' style="position:sticky;right:0;"':''}>${column.label}${column.key?'<span class="tv-sort-indicator" aria-hidden="true">↕</span>':''}<span class="tv-col-resizer" data-col-index="${index}" title="ลากเพื่อปรับความกว้าง"></span></th>`).join('')}
                 </tr></thead>
-                <tbody>${trHtml || `<tr><td colspan="14" style="text-align:center;color:var(--muted);padding:20px;">ไม่พบข้อมูลตามตัวกรอง</td></tr>`}</tbody>
+                <tbody>${trHtml || `<tr><td colspan="${TV_TABLE_COLUMNS.length}" style="text-align:center;color:var(--muted);padding:20px;">ไม่พบข้อมูลตามตัวกรอง</td></tr>`}</tbody>
               </table>
             </div>`;
           const table = host.querySelector('.tv-table');
@@ -8130,7 +8161,7 @@
               <div class="code-line" title="${titleAttr}">${canManageSub?`<button class="gantt-sub-toggle" data-code="${escapeHtml(r.task_code)}" title="ดู/แก้ไข/เพิ่ม Sub Activities${hasSub?' ('+subRows.length+')':''}">${subExpanded?'▾':'▸'}</button>`:''}${escapeHtml(r.task_code)}${hasSub?` <span class="sub-badge">(${subRows.length})</span>`:''}<button class="gantt-task-del-btn" data-code="${escapeHtml(r.task_code)}" data-name="${escapeHtml(r.task_name)}" title="ลบ Activity นี้ออกจากตารางงาน">🗑</button></div>
               <div class="name-line">
                 <div class="gantt-task-name">
-                  ${resourceTaskCodes.has(String(r.task_code ?? '').trim()) ? '<span class="gantt-resource-badge" title="มี Resource ที่ผูกกับ Activity นี้" aria-label="มี Resource ที่ผูกกับ Activity นี้">Resource</span>' : ''}
+                  ${resourceTaskCodes.has(String(r.task_code ?? '').trim()) ? (()=>{ const tip = escapeHtml('Resource ที่ผูกกับ Activity นี้:\n' + resourceSummaryTitle(r.task_code)); const n = resourceSummaryFor(r.task_code).length; return `<span class="gantt-resource-badge" title="${tip}" aria-label="${tip}">Resource${n?' ('+n+')':''}</span>`; })() : ''}
                   <span class="name" title="${escapeHtml(r.task_name)}">${escapeHtml(r.task_name)}</span>
                 </div>
                 <input type="date" class="gantt-date-input gantt-start-input" value="${escapeHtml(planDates.start || '')}" data-code="${escapeHtml(r.task_code)}" title="Start Date">

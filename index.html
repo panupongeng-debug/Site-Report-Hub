@@ -731,16 +731,19 @@
   .tv-start-input, .tv-end-input, .tv-forecast-start-input, .tv-forecast-end-input{width:118px;}
   .tv-save-btn{font-size:12px;font-weight:700;padding:4px 10px;border-radius:6px;border:1px solid var(--border);background:#fff;cursor:pointer;}
   .tv-save-btn:hover{background:#F1F3F5;}
-  .gantt-scroll{overflow:auto;max-height:68vh;border:1px solid var(--border);border-radius:10px;background:#fff;}
-  .gantt-grid{display:grid;grid-template-columns:300px auto;width:max-content;min-width:100%;}
-  .gantt-label{position:sticky;left:0;background:#fff;z-index:2;border-right:1px solid var(--border);border-bottom:1px solid #F1F3F5;display:flex;align-items:center;padding:0 10px;font-size:12.5px;color:var(--charcoal);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+  .gantt-split{display:grid;grid-template-columns:min(var(--gantt-pane-width),max(calc(50% - 4px),calc(100% - 188px))) 8px minmax(0,1fr);border:1px solid var(--border);border-radius:10px;background:#fff;overflow:hidden;}
+  .gantt-scroll{min-width:0;max-height:68vh;overflow:scroll;overscroll-behavior:contain;}
+  .gantt-data,.gantt-timeline{position:relative;width:max-content;min-width:100%;}
+  .gantt-split.dragging{cursor:col-resize;user-select:none;}
+  .gantt-label{background:#fff;border-bottom:1px solid #F1F3F5;display:flex;align-items:center;padding:0 10px;font-size:12.5px;color:var(--charcoal);overflow:hidden;white-space:nowrap;}
   .gantt-label.grp{background:#F5F7FA;font-weight:700;cursor:pointer;user-select:none;gap:6px;}
   .gantt-label.grp .car{display:inline-block;transition:transform .15s;font-size:10px;color:var(--muted);}
   .gantt-label.grp.collapsed .car{transform:rotate(-90deg);}
   .gantt-row{position:relative;border-bottom:1px solid #F1F3F5;}
   .gantt-row.grp{background:#F5F7FA;}
-  .gantt-header-label{position:sticky;left:0;top:0;background:#F5F7FA;z-index:4;border-right:1px solid var(--border);border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 10px;font-size:12px;font-weight:700;color:var(--charcoal);}
-  .gantt-col-resizer{position:absolute;top:0;right:-3px;bottom:0;width:6px;cursor:col-resize;z-index:6;}
+  .gantt-header-label{position:sticky;top:0;background:#F5F7FA;z-index:4;border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 10px;font-weight:700;color:var(--charcoal);}
+  .gantt-col-resizer{cursor:col-resize;touch-action:none;background:var(--border);}
+  .gantt-label-head .gantt-col-resizer{position:absolute;top:0;right:-5px;bottom:0;width:6px;z-index:1;}
   .gantt-col-resizer:hover, .gantt-col-resizer.dragging{background:rgba(37,99,235,.35);}
   .gantt-header-timeline{position:sticky;top:0;background:#F5F7FA;z-index:3;border-bottom:1px solid var(--border);overflow:hidden;}
   .gantt-month-label{position:absolute;top:0;height:100%;display:flex;align-items:center;font-size:11px;font-weight:700;color:var(--muted);padding-left:6px;border-left:1px solid #E5E8EB;box-sizing:border-box;}
@@ -754,13 +757,16 @@
   .gantt-io-chk input{margin:0;cursor:pointer;}
   .gantt-today{position:absolute;top:0;bottom:0;width:2px;background:#DC2626;z-index:1;}
   .gantt-today .tag{position:absolute;top:-2px;left:4px;font-size:10px;font-weight:700;color:#DC2626;background:#fff;padding:0 4px;border-radius:4px;white-space:nowrap;}
-  .gantt-label .name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-  .gantt-weight-input{flex:0 0 58px;width:58px;font-size:11px;padding:2px 4px;border:1px solid #C4B5FD;background:#F5F3FF;border-radius:5px;text-align:right;color:#5B21B6;font-weight:600;}
-  .gantt-progress-input{flex:0 0 44px;width:44px;font-size:11px;padding:2px 4px;border:1px solid var(--border);border-radius:5px;text-align:right;}
-  .gantt-date-input{flex:0 0 108px;width:108px;min-width:0;font-size:10px;padding:2px 3px;border:1px solid var(--border);border-radius:5px;background:#fff;}
-  .gantt-duration-input{flex:0 0 42px;width:42px;font-size:10px;padding:2px 3px;border:1px solid var(--border);border-radius:5px;text-align:right;}
-  .gantt-label-head{display:grid;grid-template-columns:minmax(120px,1fr) 108px 108px 42px 58px 44px 20px;gap:4px;align-items:end;width:100%;font-size:9.5px;}
-  .gantt-label-head span:not(:first-child){text-align:center;color:var(--muted);}
+  .gantt-label .name,.gantt-head-text,.gantt-label.grp span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .gantt-weight-input{font-size:11px;padding:2px 4px;border:1px solid #C4B5FD;background:#F5F3FF;border-radius:5px;text-align:right;color:#5B21B6;font-weight:600;}
+  .gantt-progress-input{font-size:11px;padding:2px 4px;border:1px solid var(--border);border-radius:5px;text-align:right;}
+  .gantt-date-input{font-size:10px;padding:2px 3px;border:1px solid var(--border);border-radius:5px;background:#fff;}
+  .gantt-duration-input{font-size:10px;padding:2px 3px;border:1px solid var(--border);border-radius:5px;text-align:right;}
+  .gantt-label-head,.gantt-label .name-line{display:grid;grid-template-columns:var(--gantt-columns) 20px;gap:4px;align-items:center;}
+  .gantt-label-head{height:100%;font-size:9.5px;}
+  .gantt-head-cell{position:relative;display:grid;align-items:center;height:100%;}
+  .gantt-head-cell:not(:first-child){text-align:center;color:var(--muted);}
+  .gantt-label .name-line input{width:100%;min-width:0;}
   .gantt-save-btn{flex:0 0 auto;border:none;background:transparent;cursor:pointer;font-size:13px;padding:0 2px;line-height:1;}
   .gantt-save-btn:disabled{opacity:.6;cursor:default;}
   .gantt-month-label.minor{font-size:10px;font-weight:600;color:#9AA5B1;padding-left:3px;}
@@ -769,11 +775,10 @@
   .gantt-row.grp.sub{background:#FAFBFC;}
   .gantt-label.task{align-items:stretch;flex-direction:column;justify-content:center;gap:2px;padding:4px 10px;white-space:normal;}
   .gantt-label .code-line{font-size:10px;font-family:monospace;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.25;display:flex;align-items:center;gap:4px;}
-  .gantt-label .name-line{display:flex;align-items:center;gap:6px;width:100%;min-width:0;}
   .gantt-sub-toggle{flex:0 0 auto;border:none;background:transparent;cursor:pointer;font-size:9px;color:var(--muted);padding:0;line-height:1;}
   .gantt-label .sub-badge{color:var(--progress);font-weight:700;}
   .gantt-subpanel{background:#F8FAFF;border-bottom:1px solid var(--border);box-sizing:border-box;padding:6px 12px 8px 32px;overflow:hidden;}
-  .gantt-subpanel-inner{display:inline-block;max-width:100%;}
+  .gantt-subpanel-inner{width:max-content;}
   .sa-table{width:auto;border-collapse:collapse;font-size:11px;}
   .sa-table th{text-align:left;font-size:10px;color:var(--muted);font-weight:700;padding:2px 8px 2px 2px;border-bottom:1px solid var(--border);white-space:nowrap;}
   .sa-table td{padding:1px 8px 1px 2px;border-bottom:1px solid #EEF1F4;white-space:nowrap;}
@@ -793,7 +798,6 @@
   .sa-save-all-btn:hover{background:var(--progress);color:#fff;}
   .sa-add-btn{font-size:11px;font-weight:700;padding:4px 10px;border-radius:7px;border:1px solid #16A34A;background:#fff;color:#16A34A;cursor:pointer;margin-left:auto;}
   .sa-add-btn:hover{background:#16A34A;color:#fff;}
-  .gantt-header-label{white-space:normal;line-height:1.3;}
 
 </style>
 </head>
@@ -990,7 +994,7 @@
 <script src="engineering-document-v2.js"></script>
 <script src="ms-project-gantt.js"></script>
 <script src="project-scurve.js"></script>
-<script src="resource-planning.js?v=20261221-2"></script>
+<script src="resource-planning.js?v=20261221-3"></script>
 <script>
   // Safety Finding — รูปที่อัพโหลดไว้ก่อนหน้า (คอลัมน์ photo_urls เดิม) ให้ถือว่าอยู่ในหมวด Open Picture
   // ใช้เฉพาะกรณีที่ยังไม่มีข้อมูลใน photo_urls_open / photo_urls_close (เรคคอร์ดเก่าที่ยังไม่เคยแก้ไข)
@@ -5810,7 +5814,16 @@
         const STATUS_COLORS = { 'Not Started':'#94A3B8', 'In Progress':'#2563EB', 'Completed':'#16A34A' };
         const ZOOM_LEVELS = { day:22, week:8, month:2.6, quarter:1 };
         let schLabelColW = 620;
+        const schColumns = [
+          { label:'Activity ID / กิจกรรม', width:190, min:100 },
+          { label:'Start', width:108, min:108 },
+          { label:'Finish', width:108, min:108 },
+          { label:'Dur.', width:42, min:42 },
+          { label:'Weight', width:58, min:48 },
+          { label:'%', width:44, min:40 }
+        ];
         let schPlanMode = 'plan';
+        let schStatusDate = '';
         const HEADER_H = 36;
         const GROUP_ROW_H = 30;
         const TASK_ROW_H = 48;
@@ -6177,7 +6190,7 @@
               <span><i style="background:#2563EB;"></i> In Progress</span>
               <span><i style="background:#16A34A;"></i> Completed</span>
               <span><i style="background:#F59E0B;border-radius:50%;"></i> Milestone</span>
-              <span><i style="background:#DC2626;width:2px;"></i> วันนี้ / เส้น Progress</span>
+              <span><i style="background:#DC2626;width:2px;"></i> <label for="schStatusDate">วันที่ / เส้น Progress</label> <input type="date" id="schStatusDate" title="เลือกวันที่สำหรับเส้นสีแดงและเส้น Progress" style="font-size:11px;padding:1px 4px;border:1px solid var(--border);border-radius:5px;"> <button type="button" class="gantt-zoom-btn" id="schStatusDateToday" title="กลับไปใช้วันนี้" style="padding:1px 6px;">วันนี้</button></span>
               <span style="margin-left:auto;color:var(--muted);">กรอก <b style="color:#5B21B6;">Weight Factor</b> (สีม่วง) + % ความคืบหน้า แล้วกด 💾 เพื่อบันทึก — ระบบจะอัปเดตสถานะให้อัตโนมัติ (0% = Not Started, 1-99% = In Progress, 100% = Completed) และใช้ Weight Factor ถ่วงน้ำหนัก %Progress ของกลุ่ม/โปรเจกต์</span>
             </div>
             <div class="gantt-io-row">
@@ -7967,18 +7980,17 @@
 
           const groups = buildGroups(filtered);
           const ticks = buildTicks(pxPerDay);
-          const todayIso = todayISO();
+          const todayIso = schStatusDate || todayISO();
           const todayOff = dayOffset(todayIso);
-          const todayLeft = (todayOff>=0 && todayOff<=totalDays) ? todayOff*pxPerDay : 0;
+          const todayLeft = Math.max(0, Math.min(totalDays, todayOff)) * pxPerDay;
           const todaySegHtml = `<div class="gantt-today" style="left:${todayLeft}px;"></div>`;
 
-          let rowsHtml = '';
+          let dataRowsHtml = '', timelineRowsHtml = '';
           let curY = 0;
           const progressPts = [];
           const progressDots = [];
 
-          function subPanelHtml(r, subRows){
-          const h = subPanelHeight(subRows.length);
+          function subPanelHtml(r, subRows, height){
           const rollup = rollupPoc(subRows);
           const bodyHtml = subRows.map(s=>{
             const eff = effectivePoc(s);
@@ -7998,7 +8010,7 @@
               <td class="sa-actions"><button class="sa-save-btn" data-id="${s.id}" title="บันทึก">💾</button><button class="sa-del-btn" data-id="${s.id}" title="ลบรายการนี้">🗑</button></td>
             </tr>`;
           }).join('');
-          return `<div class="gantt-subpanel" style="height:${h}px;grid-column:1 / -1;">
+          return `<div class="gantt-subpanel" style="height:${height}px;">
             <div class="gantt-subpanel-inner">
               <table class="sa-table">
                 <thead><tr><th>Sub Task Code</th><th>Sub Activity (BOQ)</th><th>Spec</th><th>Weight</th><th>Unit</th><th>Est. BOQ</th><th>Actual BOQ</th><th>%POC Manual</th><th>%POC ใช้จริง</th><th></th></tr></thead>
@@ -8016,8 +8028,8 @@
         function groupHeaderRow(key, label, count, pct, collapsed, isSub){
             const cls = 'gantt-label grp' + (isSub?' sub':'') + (collapsed?' collapsed':'');
             const rowCls = 'gantt-row grp' + (isSub?' sub':'');
-            rowsHtml += `<div class="${cls}" data-grpkey="${escapeHtml(key)}" style="height:${GROUP_ROW_H}px;"><span class="car">▾</span><span>${escapeHtml(label)} (${count}) — ${pct}%</span></div>`;
-            rowsHtml += `<div class="${rowCls}" style="height:${GROUP_ROW_H}px;width:${timelineWidth}px;">${todaySegHtml}</div>`;
+            dataRowsHtml += `<div class="${cls}" data-grpkey="${escapeHtml(key)}" style="height:${GROUP_ROW_H}px;"><span class="car">▾</span><span>${escapeHtml(label)} (${count}) — ${pct}%</span></div>`;
+            timelineRowsHtml += `<div class="${rowCls}" style="height:${GROUP_ROW_H}px;width:${timelineWidth}px;">${todaySegHtml}</div>`;
             curY += GROUP_ROW_H;
           }
           function taskRow(r){
@@ -8066,10 +8078,10 @@
                 bar = segs.map(([x,w,c])=>`<div class="gantt-bar" data-code="${escapeHtml(r.task_code)}" style="left:${x}px;width:${w}px;background:${c};" title="${titleAttr}"></div>`).join('') + barNameHtml(sx);
               }
             }
-            rowsHtml += `<div class="gantt-label task" style="height:${TASK_ROW_H}px;">
+            dataRowsHtml += `<div class="gantt-label task" style="height:${TASK_ROW_H}px;">
               <div class="code-line" title="${titleAttr}">${canManageSub?`<button class="gantt-sub-toggle" data-code="${escapeHtml(r.task_code)}" title="ดู/แก้ไข/เพิ่ม Sub Activities${hasSub?' ('+subRows.length+')':''}">${subExpanded?'▾':'▸'}</button>`:''}${escapeHtml(r.task_code)}${hasSub?` <span class="sub-badge">(${subRows.length})</span>`:''}<button class="gantt-task-del-btn" data-code="${escapeHtml(r.task_code)}" data-name="${escapeHtml(r.task_name)}" title="ลบ Activity นี้ออกจากตารางงาน">🗑</button></div>
               <div class="name-line">
-                <span class="name">${escapeHtml(r.task_name)}</span>
+                <span class="name" title="${escapeHtml(r.task_name)}">${escapeHtml(r.task_name)}</span>
                 <input type="date" class="gantt-date-input gantt-start-input" value="${escapeHtml(planDates.start || '')}" data-code="${escapeHtml(r.task_code)}" title="Start Date">
                 <input type="date" class="gantt-date-input gantt-finish-input" value="${escapeHtml(planDates.end || '')}" data-code="${escapeHtml(r.task_code)}" title="Finish Date">
                 <input type="number" class="gantt-duration-input" min="1" step="1" value="${duration}" data-code="${escapeHtml(r.task_code)}" title="Duration (วัน รวมวันเริ่มและวันจบ)">
@@ -8078,7 +8090,7 @@
                 <button class="gantt-save-btn" data-code="${escapeHtml(r.task_code)}" title="บันทึก Start, Finish, Duration, Weight Factor และ % ความคืบหน้า">💾</button>
               </div>
             </div>`;
-            rowsHtml += `<div class="gantt-row" style="height:${TASK_ROW_H}px;width:${timelineWidth}px;">${bar}${todaySegHtml}</div>`;
+            timelineRowsHtml += `<div class="gantt-row" style="height:${TASK_ROW_H}px;width:${timelineWidth}px;">${bar}${todaySegHtml}</div>`;
             if(isEligibleForProgressLine(r)){
               const rowTop = curY, rowMid = curY + TASK_ROW_H/2, rowBottom = curY + TASK_ROW_H;
               const px = progressX(r, pxPerDay, todayLeft);
@@ -8090,8 +8102,10 @@
             }
             curY += TASK_ROW_H;
             if(subExpanded){
-              rowsHtml += subPanelHtml(r, subRows);
-              curY += subPanelHeight(subRows.length);
+              const height = subPanelHeight(subRows.length);
+              dataRowsHtml += subPanelHtml(r, subRows, height);
+              timelineRowsHtml += `<div class="gantt-row grp sub" style="height:${height}px;width:${timelineWidth}px;" aria-hidden="true"></div>`;
+              curY += height;
             }
           }
 
@@ -8119,54 +8133,84 @@
           if(progressPts.length){
             const pointsStr = todayLeft + ',0 ' + progressPts.map(p=>p[0]+','+p[1]).join(' ');
             const dots = progressDots.map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="#DC2626"/>`).join('');
-            progressLineSvg = `<svg class="gantt-progress-line" style="position:absolute;top:${HEADER_H}px;left:${schLabelColW}px;width:${timelineWidth}px;height:${curY}px;pointer-events:none;overflow:visible;">
+            progressLineSvg = `<svg class="gantt-progress-line" style="position:absolute;top:${HEADER_H}px;left:0;width:${timelineWidth}px;height:${curY}px;pointer-events:none;overflow:visible;">
               <polyline points="${pointsStr}" fill="none" stroke="#DC2626" stroke-width="1.5" stroke-dasharray="5 3" opacity=".85"/>
               ${dots}
             </svg>`;
           }
 
-          // จำตำแหน่ง scroll เดิมไว้ก่อน re-render (ไม่งั้นจอจะเด้งกลับบนสุดทุกครั้งที่กด Save/เปลี่ยนตัวกรอง)
-          const prevScrollEl = document.querySelector('#schGanttHost .gantt-scroll');
-          const prevScrollLeft = prevScrollEl ? prevScrollEl.scrollLeft : 0;
-          const prevScrollTop = prevScrollEl ? prevScrollEl.scrollTop : 0;
-
-          document.getElementById('schGanttHost').innerHTML = `
-            <div class="gantt-scroll">
-              <div class="gantt-grid" style="position:relative;grid-template-columns:${schLabelColW}px auto;">
-                <div class="gantt-header-label" style="height:${HEADER_H}px;"><div class="gantt-label-head"><span>Activity ID / กิจกรรม (${filtered.length})</span><span>Start</span><span>Finish</span><span>Dur.</span><span>Weight</span><span>%</span><span></span></div><div class="gantt-col-resizer" id="schColResizer" title="ลากเพื่อปรับความกว้างคอลัมน์"></div></div>
-                <div class="gantt-header-timeline" style="height:${HEADER_H}px;width:${timelineWidth}px;">${ticksHtml}${todaySegHtml}</div>
-                ${rowsHtml}
-                ${progressLineSvg}
+          const host = document.getElementById('schGanttHost');
+          const previousChart = host.querySelector('.gantt-chart-scroll');
+          const dataLeft = host.querySelector('.gantt-data-scroll')?.scrollLeft ?? 0;
+          const chartLeft = previousChart?.scrollLeft ?? 0;
+          const scrollTop = previousChart?.scrollTop ?? 0;
+          const columnsCss = ()=> schColumns.map(column=>`${column.width}px`).join(' ');
+          host.innerHTML = `
+            <div class="gantt-split" style="--gantt-pane-width:${schLabelColW}px;--gantt-columns:${columnsCss()};">
+              <div class="gantt-scroll gantt-data-scroll">
+                <div class="gantt-data">
+                  <div class="gantt-header-label" style="height:${HEADER_H}px;">
+                    <div class="gantt-label-head">${schColumns.map((column,index)=>`<span class="gantt-head-cell"><span class="gantt-head-text">${column.label}${index===0 ? ` (${filtered.length})` : ''}</span><span class="gantt-col-resizer" data-sch-column="${index}" title="ลากเพื่อปรับความกว้าง ${column.label}"></span></span>`).join('')}</div>
+                  </div>
+                  ${dataRowsHtml}
+                </div>
+              </div>
+              <div class="gantt-col-resizer" id="schColResizer" title="ลากเพื่อปรับพื้นที่ตารางและกราฟ"></div>
+              <div class="gantt-scroll gantt-chart-scroll">
+                <div class="gantt-timeline" style="width:${timelineWidth}px;">
+                  <div class="gantt-header-timeline" style="height:${HEADER_H}px;">${ticksHtml}${todaySegHtml}</div>
+                  ${timelineRowsHtml}
+                  ${progressLineSvg}
+                </div>
               </div>
             </div>`;
 
-          const newScrollEl = document.querySelector('#schGanttHost .gantt-scroll');
-          if(newScrollEl){ newScrollEl.scrollLeft = prevScrollLeft; newScrollEl.scrollTop = prevScrollTop; }
-
-          const resizer = document.getElementById('schColResizer');
-          if(resizer){
-            resizer.addEventListener('mousedown', (e)=>{
-              e.preventDefault();
-              const startX = e.clientX;
-              const startW = schLabelColW;
-              resizer.classList.add('dragging');
-              function onMove(ev){
-                const newW = Math.max(560, Math.min(900, startW + (ev.clientX - startX)));
-                schLabelColW = newW;
-                const gridEl = document.querySelector('#schGanttHost .gantt-grid');
-                if(gridEl) gridEl.style.gridTemplateColumns = newW + 'px auto';
-                const svgEl = document.querySelector('#schGanttHost .gantt-progress-line');
-                if(svgEl) svgEl.style.left = newW + 'px';
-              }
-              function onUp(){
-                resizer.classList.remove('dragging');
-                document.removeEventListener('mousemove', onMove);
-                document.removeEventListener('mouseup', onUp);
-              }
-              document.addEventListener('mousemove', onMove);
-              document.addEventListener('mouseup', onUp);
+          const split = host.querySelector('.gantt-split');
+          const dataScroll = split.querySelector('.gantt-data-scroll');
+          const chartScroll = split.querySelector('.gantt-chart-scroll');
+          dataScroll.scrollLeft = dataLeft;
+          chartScroll.scrollLeft = chartLeft;
+          chartScroll.scrollTop = dataScroll.scrollTop = scrollTop;
+          function syncScroll(source,target){
+            source.addEventListener('scroll', ()=>{
+              if(target.scrollTop !== source.scrollTop) target.scrollTop = source.scrollTop;
             });
           }
+          syncScroll(dataScroll,chartScroll);
+          syncScroll(chartScroll,dataScroll);
+
+          function bindResize(handle,getWidth,resize){
+            handle.addEventListener('pointerdown', event=>{
+              if(event.button !== 0 || !event.isPrimary) return;
+              event.preventDefault();
+              const { clientX, pointerId } = event;
+              const width = getWidth();
+              handle.setPointerCapture(pointerId);
+              handle.classList.add('dragging');
+              split.classList.add('dragging');
+              const move = ev=>{
+                if(ev.pointerId === pointerId) resize(width + ev.clientX - clientX);
+              };
+              handle.addEventListener('pointermove', move);
+              handle.addEventListener('lostpointercapture', ()=>{
+                handle.removeEventListener('pointermove', move);
+                handle.classList.remove('dragging');
+                split.classList.remove('dragging');
+              }, {once:true});
+            });
+          }
+          bindResize(split.querySelector('#schColResizer'), ()=>dataScroll.offsetWidth, width=>{
+            const half = (split.clientWidth - 8) / 2;
+            schLabelColW = Math.max(Math.min(160,half), Math.min(Math.max(half,split.clientWidth - 188),width));
+            split.style.setProperty('--gantt-pane-width',`${schLabelColW}px`);
+          });
+          split.querySelectorAll('[data-sch-column]').forEach(handle=>{
+            const column = schColumns[Number(handle.dataset.schColumn)];
+            bindResize(handle, ()=>column.width, width=>{
+              column.width = Math.max(column.min,Math.min(800,width));
+              split.style.setProperty('--gantt-columns',columnsCss());
+            });
+          });
 
           document.querySelectorAll('#schGanttHost .gantt-bar[data-code], #schGanttHost .gantt-milestone[data-code]').forEach(el=>{
             el.addEventListener('dblclick',event=>{
@@ -8494,6 +8538,18 @@
 
         renderGantt();
 
+        const schStatusDateInput = document.getElementById('schStatusDate');
+        schStatusDateInput.value = todayISO();
+        schStatusDateInput.addEventListener('change', ()=>{
+          schStatusDate = schStatusDateInput.value;
+          renderGantt();
+        });
+        document.getElementById('schStatusDateToday').addEventListener('click', ()=>{
+          schStatusDate = '';
+          schStatusDateInput.value = todayISO();
+          renderGantt();
+        });
+
         document.getElementById('schExportExcelBtn').addEventListener('click', ()=> exportXlsxFile(lastFiltered));
         const schImportFile = document.getElementById('schImportFile');
         document.getElementById('schImportBtn').addEventListener('click', ()=>{
@@ -8574,10 +8630,10 @@
         document.getElementById('schGroupBy2').addEventListener('change', (e)=>{ schFilters.groupBy2 = e.target.value; schCollapsed.clear(); renderGantt(); });
         document.getElementById('schSortBy').addEventListener('change', (e)=>{ schFilters.sortBy = e.target.value; renderGantt(); });
         document.getElementById('schPlanModeSelect').addEventListener('change', (e)=>{ schPlanMode = e.target.value; renderGantt(); });
-        document.querySelectorAll('.gantt-zoom-btn').forEach(btn=>{
+        document.querySelectorAll('.gantt-zoom-btn[data-zoom]').forEach(btn=>{
           btn.addEventListener('click', ()=>{
             schZoom = btn.dataset.zoom;
-            document.querySelectorAll('.gantt-zoom-btn').forEach(b=>b.classList.toggle('active', b===btn));
+            document.querySelectorAll('.gantt-zoom-btn[data-zoom]').forEach(b=>b.classList.toggle('active', b===btn));
             renderGantt();
           });
         });

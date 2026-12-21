@@ -73,6 +73,31 @@
     };
   }
 
+  function linkedAssignmentDateUpdates(assignments, tasks, mode){
+    const isDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value);
+    const day = value => String(value || '').slice(0,10);
+    const byCode = new Map(tasks.map(task => [String(task.task_code || '').trim(), task]));
+    const result = {updates:[], unchanged:0, skipped:0, missing:[], invalid:[]};
+    assignments.forEach(item=>{
+      const code = String(item.task_code || '').trim();
+      if(!code) return;
+      if(item.status === 'Cancelled' || item.status === 'Completed'){ result.skipped++; return; }
+      const task = byCode.get(code);
+      if(!task){ result.missing.push(code); return; }
+      const forecast = mode === 'forecast';
+      let start = day(forecast && task.forecast_start_date || task.start_date);
+      let end = day(forecast && task.forecast_end_date || task.end_date);
+      if(!start && isDate(end)) start = end;
+      if(!end && isDate(start)) end = start;
+      if(!isDate(start) || !isDate(end) || end < start){ result.invalid.push(code); return; }
+      if(item.start_date === start && item.end_date === end){ result.unchanged++; return; }
+      result.updates.push({id:item.id, task_code:code, start_date:start, end_date:end, from:{start_date:item.start_date, end_date:item.end_date}});
+    });
+    result.missing = [...new Set(result.missing)];
+    result.invalid = [...new Set(result.invalid)];
+    return result;
+  }
+
   const RESOURCE_TYPES = ['Labor','Equipment','Subcontractor','Material'];
   const ASSIGNMENT_STATUSES = ['Planned','Committed','Active','Completed','Cancelled'];
   const normalizeHeader = value => String(value == null ? '' : value).trim().toLowerCase().replace(/[^a-z0-9ก-๙]/g,'');
@@ -291,7 +316,7 @@
           <div class="rp-scroll">${renderResources()}</div>
         </div>
         <div class="rp-card">
-          <div class="rp-card-head"><h3>Assignments (${visibleAssignments.length})</h3></div>
+          <div class="rp-card-head"><h3>Assignments (${visibleAssignments.length})</h3>${viewOnly?'':`<div class="rp-actions"><select id="rpSyncDateMode" title="ใช้วันที่จากแผนชุดไหนของ Activity"><option value="plan">Plan</option><option value="forecast">Forecast</option></select><button class="rp-btn" id="rpSyncTaskDates" title="อัปเดต Start / End ของทุก Assignment ที่มี Task Code ให้ตรงกับ Activity ใน Project Schedule">🔗 Update Start/End ตาม Activities</button></div>`}</div>
           <div class="rp-scroll">${renderAssignments(visibleAssignments)}</div>
         </div>
       `;
@@ -349,6 +374,8 @@
         });
       }
       if(exportExcel) exportExcel.addEventListener('click',exportWorkbook);
+      const syncDates = document.getElementById('rpSyncTaskDates');
+      if(syncDates) syncDates.addEventListener('click',()=>syncAssignmentDates(syncDates, document.getElementById('rpSyncDateMode').value));
       container.querySelectorAll('.rp-edit-resource').forEach(button=>button.addEventListener('click',()=>openResourceDialog(resources.find(row=>String(row.id)===button.dataset.id))));
       container.querySelectorAll('.rp-delete-resource').forEach(button=>button.addEventListener('click',()=>deleteRecord('resource_planning_resources', button.dataset.id, 'ลบ Resource นี้?')));
       container.querySelectorAll('.rp-edit-assignment').forEach(button=>button.addEventListener('click',()=>openAssignmentDialog(assignments.find(row=>String(row.id)===button.dataset.id))));
@@ -457,6 +484,29 @@
       if(!window.confirm(message)) return;
       try{ await api(table,'DELETE',undefined,'?id=eq.'+encodeURIComponent(id)); showToast('ลบข้อมูลแล้ว'); await loadData(); }
       catch(error){ showToast('ลบไม่สำเร็จ: ' + error.message,true); }
+    }
+    async function syncAssignmentDates(button, mode){
+      try{
+        tasks = await fetchAllRows(url('project_schedule_activities') + '?select=*&order=sort_order.asc');
+      }catch(error){ showToast('โหลด Activities ไม่สำเร็จ: ' + error.message,true); return; }
+      const result = linkedAssignmentDateUpdates(assignments, tasks, mode);
+      const notes = [
+        result.unchanged ? `ตรงกันอยู่แล้ว ${result.unchanged} รายการ` : '',
+        result.skipped ? `ข้าม Completed/Cancelled ${result.skipped} รายการ` : '',
+        result.missing.length ? `ไม่พบ Task Code ${result.missing.length} รายการ: ${result.missing.slice(0,8).join(', ')}${result.missing.length>8?' ...':''}` : '',
+        result.invalid.length ? `Activity ไม่มีวันที่ที่ใช้ได้ ${result.invalid.length} รายการ: ${result.invalid.slice(0,8).join(', ')}${result.invalid.length>8?' ...':''}` : ''
+      ].filter(Boolean).join('\n');
+      if(!result.updates.length){ window.alert('ไม่มี Assignment ที่ต้องอัปเดต' + (notes ? '\n\n' + notes : '')); return; }
+      const preview = result.updates.slice(0,10).map(item=>`${item.task_code}: ${item.from.start_date} → ${item.start_date}, ${item.from.end_date} → ${item.end_date}`).join('\n');
+      if(!window.confirm(`อัปเดต Start/End ตาม Activities (${mode === 'forecast' ? 'Forecast' : 'Plan'}) ${result.updates.length} รายการ\n\n${preview}${result.updates.length>10?'\n...':''}${notes ? '\n\n' + notes : ''}\n\nดำเนินการตอนนี้?`)) return;
+      button.disabled = true;
+      let failed = 0;
+      for(const item of result.updates){
+        try{ await api('resource_planning_assignments','PATCH',{start_date:item.start_date,end_date:item.end_date},'?id=eq.'+encodeURIComponent(item.id)); }
+        catch(_error){ failed++; }
+      }
+      showToast(`อัปเดต ${result.updates.length - failed} รายการ` + (failed ? ` · ล้มเหลว ${failed} รายการ` : ''), failed > 0);
+      await loadData();
     }
     function exportWorkbook(){
       if(!xlsx){ showToast('ไม่พบไลบรารี Excel',true); return; }
@@ -592,7 +642,7 @@
     loadData();
   }
 
-  const api = {datesBetween,buildDailyLoad,summarizeByWeek,detectTaskDates,parseResourceImportRows,parseAssignmentImportRows,createRenderer};
+  const api = {datesBetween,buildDailyLoad,summarizeByWeek,detectTaskDates,linkedAssignmentDateUpdates,parseResourceImportRows,parseAssignmentImportRows,createRenderer};
   root.ResourcePlanning = api;
   if(typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

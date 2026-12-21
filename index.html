@@ -7091,8 +7091,25 @@
           renderGantt();
           const input = [...document.querySelectorAll('#schGanttHost .gantt-progress-input')].find(el=>el.dataset.code===code);
           if(!input){ showToast('ไม่พบ Activity ใน Gantt (อาจถูกกรองออก): ' + code, true); return; }
-          input.scrollIntoView({ block:'center', inline:'nearest', behavior:'smooth' });
           const label = input.closest('.gantt-label');
+          const dataScroll = input.closest('.gantt-data-scroll');
+          const chartScroll = dataScroll?.parentElement.querySelector('.gantt-chart-scroll');
+          if(dataScroll && label){
+            // Set both synced panes directly; smooth scrollIntoView gets cancelled by the two-way scroll sync.
+            const paneRect = dataScroll.getBoundingClientRect();
+            const headerH = dataScroll.querySelector('.gantt-header-label')?.offsetHeight || 0;
+            const rowTop = label.getBoundingClientRect().top - paneRect.top + dataScroll.scrollTop;
+            const top = Math.max(0, rowTop - headerH - (dataScroll.clientHeight - headerH - label.offsetHeight) / 2);
+            dataScroll.scrollTop = top;
+            if(chartScroll) chartScroll.scrollTop = top;
+            const inputRect = input.getBoundingClientRect();
+            if(inputRect.left < paneRect.left || inputRect.right > paneRect.left + dataScroll.clientWidth){
+              dataScroll.scrollLeft += inputRect.left - paneRect.left - 20;
+            }
+            dataScroll.closest('.gantt-split')?.scrollIntoView({ block:'nearest', behavior:'smooth' });
+          } else {
+            input.scrollIntoView({ block:'center', inline:'nearest' });
+          }
           label?.classList.add('gantt-goto-flash');
           setTimeout(()=> label?.classList.remove('gantt-goto-flash'), 2000);
           input.focus({ preventScroll:true });

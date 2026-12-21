@@ -783,6 +783,8 @@
   .gantt-io-chk{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--charcoal);cursor:pointer;user-select:none;}
   .gantt-io-chk input{margin:0;cursor:pointer;}
   .gantt-today{position:absolute;top:0;bottom:0;width:2px;background:#DC2626;z-index:1;}
+  .gantt-nonwork-layer{position:absolute;left:0;right:0;bottom:0;pointer-events:none;}
+  .gantt-nonwork{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(135deg,rgba(148,163,184,.16) 0 3px,rgba(148,163,184,.07) 3px 6px);pointer-events:auto;}
   .gantt-today .tag{position:absolute;top:-2px;left:4px;font-size:10px;font-weight:700;color:#DC2626;background:#fff;padding:0 4px;border-radius:4px;white-space:nowrap;}
   .gantt-label .name,.gantt-head-text,.gantt-label.grp span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .gantt-task-name{display:flex;align-items:center;gap:4px;min-width:0;}
@@ -1024,7 +1026,8 @@
 <script src="engineering-document-v2.js"></script>
 <script src="ms-project-gantt.js"></script>
 <script src="project-scurve.js"></script>
-<script src="resource-planning.js?v=20261221-18"></script>
+<script src="work-calendar.js?v=20261222-1"></script>
+<script src="resource-planning.js?v=20261222-1"></script>
 <script>
   // Safety Finding — รูปที่อัพโหลดไว้ก่อนหน้า (คอลัมน์ photo_urls เดิม) ให้ถือว่าอยู่ในหมวด Open Picture
   // ใช้เฉพาะกรณีที่ยังไม่มีข้อมูลใน photo_urls_open / photo_urls_close (เรคคอร์ดเก่าที่ยังไม่เคยแก้ไข)
@@ -5810,6 +5813,11 @@
         try{
           subActs = await fetchAllRows(SUPABASE_URL + '/rest/v1/project_schedule_sub_activities?select=*&order=sort_order.asc');
         }catch(e){ subActs = []; } // ตารางนี้เพิ่มเข้ามาทีหลัง — ถ้ายังไม่รัน SQL ก็ไม่ต้องพัง แค่ไม่มี sub activities
+        // ปฏิทินการทำงานที่ใช้ร่วมกับ Resource Planning — ถ้ายังไม่รัน SQL จะได้ปฏิทิน 7 วัน (นับทุกวันเหมือนเดิม)
+        let workCal = window.WorkCalendar ? (await WorkCalendar.load({baseUrl:SUPABASE_URL, headers:HEADERS})).calendar : null;
+        const workDaysBetween = (start, end) => workCal
+          ? Math.max(1, WorkCalendar.countWorkDays(workCal, start, end))
+          : Math.max(1, Math.round((Date.parse(end+'T00:00:00Z') - Date.parse(start+'T00:00:00Z')) / 86400000) + 1);
 
         const resourceTaskCodes = new Set();
         const resourceSummaryByTask = new Map();
@@ -6291,6 +6299,7 @@
               <button class="gantt-io-btn" id="schWbsWeightBtn" type="button" title="แก้ % Weight ของแต่ละ Discipline หรือเพิ่ม/ลบ Discipline ที่ใช้คำนวณ Overall Progress (Weighted WBS)">⚙️ Discipline / Weight</button>
               <button class="gantt-io-btn" id="schPhaseWeightBtn" type="button" title="แก้ % Weight ของแต่ละ Phase (CON/PRO/ENG/ASB/...) หรือเพิ่ม/ลบ Phase ที่ใช้รวมเข้า Overall Progress">⚙️ Phase / Weight</button>
               <button class="gantt-io-btn" id="schManDayWeightBtn" type="button" title="Preview และปรับ Weight Factor ของ Activities ตาม Man-day จาก Resource Planning">⚖️ Weight จาก Man-day</button>
+              <button class="gantt-io-btn" id="schCalendarBtn" type="button" title="ตั้งค่าวันทำงานในสัปดาห์และวันหยุด — ใช้ร่วมกับ Resource Planning (${escapeHtml(window.WorkCalendar ? WorkCalendar.describe(workCal) : '')})">📅 ปฏิทินการทำงาน</button>
             </div>
             <div id="schGanttHost"></div>
           </div>
@@ -8380,6 +8389,21 @@
           const todayOff = dayOffset(todayIso);
           const todayLeft = Math.max(0, Math.min(totalDays, todayOff)) * pxPerDay;
           const todaySegHtml = `<div class="gantt-today" style="left:${todayLeft}px;"></div>`;
+          // แรเงาวันหยุดตามปฏิทินการทำงาน (ซ่อนเมื่อซูมเล็กจนแท่งกว้างไม่ถึง 2px)
+          let nonWorkHtml = '';
+          if(workCal && pxPerDay >= 2){
+            let runStart = -1, runLabel = '';
+            for(let i=0;i<=totalDays;i++){
+              const iso = i<totalDays ? ganttDateShift(minDateStr, i) : '';
+              const info = iso ? WorkCalendar.dayInfo(workCal, iso) : {work:true};
+              if(!info.work && runStart < 0){ runStart = i; runLabel = iso + ' ' + info.label; }
+              else if(!info.work && info.holidayName && !runLabel.includes(info.holidayName)) runLabel += '\n' + iso + ' ' + info.label;
+              if(info.work && runStart >= 0){
+                nonWorkHtml += `<div class="gantt-nonwork" style="left:${runStart*pxPerDay}px;width:${(i-runStart)*pxPerDay}px;" title="${escapeHtml(runLabel)}"></div>`;
+                runStart = -1;
+              }
+            }
+          }
 
           let dataRowsHtml = '', timelineRowsHtml = '';
           let curY = 0;
@@ -8457,7 +8481,7 @@
             const titleAttr = escapeHtml(r.task_code + ' — ' + r.task_name + ' (' + areaLabel(r.area) + ')\n' + r.status_code + '\n' + (planDates.start || r.start_date || '?') + ' → ' + (planDates.end || r.end_date || '?') + '\nดับเบิลคลิกเพื่อแก้ไข Activity');
             const canManageSub = !r.is_milestone;
             const subExpanded = canManageSub && schExpandedSub.has(r.task_code);
-            const duration = planDates.start && planDates.end ? Math.max(1, Math.round((new Date(planDates.end+'T00:00:00') - new Date(planDates.start+'T00:00:00')) / 86400000) + 1) : '';
+            const duration = planDates.start && planDates.end ? workDaysBetween(planDates.start, planDates.end) : '';
             let bar = '';
             // ป้ายชื่อกิจกรรมเหนือแท่งงาน — left ชิดจุดเริ่มแท่ง แต่ clamp ไม่ให้ล้นขอบขวาของแกนเวลา
             // (ประมาณความกว้างข้อความจากจำนวนตัวอักษร เพราะวัดจริงต้องรอ layout)
@@ -8578,6 +8602,7 @@
               <div class="gantt-scroll gantt-chart-scroll">
                 <div class="gantt-timeline" style="width:${timelineWidth}px;">
                   <div class="gantt-header-timeline" style="height:${HEADER_H}px;">${ticksHtml}${todaySegHtml}</div>
+                  ${nonWorkHtml ? `<div class="gantt-nonwork-layer" style="top:${HEADER_H}px;">${nonWorkHtml}</div>` : ''}
                   ${timelineRowsHtml}
                   ${progressLineSvg}
                 </div>
@@ -8660,16 +8685,14 @@
             const durationInput = label.querySelector('.gantt-duration-input');
             const syncDuration = ()=>{
               if(!startInput.value || !finishInput.value) return;
-              const startMs = Date.parse(startInput.value + 'T00:00:00Z');
-              const finishMs = Date.parse(finishInput.value + 'T00:00:00Z');
-              durationInput.value = Math.max(1, Math.round((finishMs-startMs)/86400000) + 1);
+              durationInput.value = workDaysBetween(startInput.value, finishInput.value);
             };
             startInput.addEventListener('change',syncDuration);
             finishInput.addEventListener('change',syncDuration);
             durationInput.addEventListener('change',()=>{
               const duration = Math.max(1, Math.round(Number(durationInput.value)||1));
               durationInput.value = duration;
-              if(startInput.value) finishInput.value = ganttDateShift(startInput.value,duration-1);
+              if(startInput.value) finishInput.value = workCal ? WorkCalendar.addWorkDays(workCal, startInput.value, duration) : ganttDateShift(startInput.value,duration-1);
             });
           });
 
@@ -9025,6 +9048,14 @@
         document.getElementById('schWbsWeightBtn').addEventListener('click', ()=> openWbsWeightsModal());
         document.getElementById('schPhaseWeightBtn').addEventListener('click', ()=> openPhaseWeightsModal());
         document.getElementById('schManDayWeightBtn').addEventListener('click', ()=> openManDayWeightsModal());
+        document.getElementById('schCalendarBtn').addEventListener('click', ()=>{
+          if(!window.WorkCalendar){ showToast('โหลด work-calendar.js ไม่สำเร็จ', true); return; }
+          WorkCalendar.openDialog({baseUrl:SUPABASE_URL, headers:HEADERS, showToast, viewOnly:viewOnlyModeActive, onSaved: calendar=>{
+            workCal = calendar;
+            document.getElementById('schCalendarBtn').title = 'ตั้งค่าวันทำงานในสัปดาห์และวันหยุด — ใช้ร่วมกับ Resource Planning (' + WorkCalendar.describe(calendar) + ')';
+            renderGantt();
+          }});
+        });
         document.getElementById('schPkg').addEventListener('change', (e)=>{ schFilters.pkg = e.target.value; renderGantt(); });
         document.getElementById('schDisc').addEventListener('change', (e)=>{ schFilters.disc = e.target.value; renderGantt(); });
         document.getElementById('schWbsDisc').addEventListener('change', (e)=>{ schFilters.wbsDisc = e.target.value; renderGantt(); });

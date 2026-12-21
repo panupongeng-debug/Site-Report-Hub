@@ -67,19 +67,41 @@
     };
   }
 
-  function sumResourceDays(assignments, rangeStart, rangeEnd){
+  // isWorkDay(date) — optional working-calendar predicate; without it every day counts as a working day.
+  function sumResourceDays(assignments, rangeStart, rangeEnd, isWorkDay){
     const totals = new Map();
+    const holidayIn = (start, end) => isWorkDay ? datesBetween(start, end).filter(date=>!isWorkDay(date)).length : 0;
     assignments.forEach(item=>{
       if(item.status === 'Cancelled' || !item.start_date || !item.end_date) return;
       const qty = numberValue(item.planned_qty);
-      const entry = totals.get(String(item.resource_id)) || {total:0, inRange:0};
+      const entry = totals.get(String(item.resource_id)) || {total:0, inRange:0, holiday:0, inRangeHoliday:0};
       entry.total += datesBetween(item.start_date, item.end_date).length * qty;
+      entry.holiday += holidayIn(item.start_date, item.end_date) * qty;
       const start = item.start_date > rangeStart ? item.start_date : rangeStart;
       const end = item.end_date < rangeEnd ? item.end_date : rangeEnd;
       entry.inRange += datesBetween(start, end).length * qty;
+      entry.inRangeHoliday += holidayIn(start, end) * qty;
       totals.set(String(item.resource_id), entry);
     });
     return totals;
+  }
+
+  function resourceActivePeriods(assignments, isWorkDay){
+    const periods = new Map();
+    assignments.forEach(item=>{
+      if(item.status === 'Cancelled' || !item.start_date || !item.end_date || item.end_date < item.start_date) return;
+      const key = String(item.resource_id);
+      const entry = periods.get(key) || {start:item.start_date, end:item.end_date, dates:new Set()};
+      if(item.start_date < entry.start) entry.start = item.start_date;
+      if(item.end_date > entry.end) entry.end = item.end_date;
+      if(numberValue(item.planned_qty) > 0) datesBetween(item.start_date, item.end_date).forEach(date=>entry.dates.add(date));
+      periods.set(key, entry);
+    });
+    return new Map([...periods].map(([key,entry])=>{
+      const holidayWorkDays = isWorkDay ? [...entry.dates].filter(date=>!isWorkDay(date)).length : 0;
+      const calendarWorkDays = isWorkDay ? datesBetween(entry.start, entry.end).filter(isWorkDay).length : toDay(entry.end) - toDay(entry.start) + 1;
+      return [key,{start:entry.start, end:entry.end, duration:toDay(entry.end) - toDay(entry.start) + 1, workDays:entry.dates.size, holidayWorkDays, calendarWorkDays}];
+    }));
   }
 
   function calculateManDaysByTask(assignments, resources, activities, mode='plan'){
@@ -140,7 +162,7 @@
     return {days:dates.map(date=>({date,overloaded:overloadDates.has(date),quantity:totals.get(date) || 0})), rows:[...rows.values()]};
   }
 
-  function buildResourceTimesheet(resource, assignments, rangeStart, rangeEnd){
+  function buildResourceTimesheet(resource, assignments, rangeStart, rangeEnd, isWorkDay){
     const resourceId = String(resource.id);
     const own = assignments.filter(item=>String(item.resource_id)===resourceId && item.status !== 'Cancelled' && item.start_date && item.end_date);
     if(!rangeStart || !rangeEnd){
@@ -148,6 +170,7 @@
       rangeEnd = own.reduce((max,item)=>!max || item.end_date > max ? item.end_date : max,'');
     }
     const dates = datesBetween(rangeStart, rangeEnd);
+    const workDate = new Map(dates.map(date=>[date, isWorkDay ? Boolean(isWorkDay(date)) : true]));
     const capacity = numberValue(resource.capacity);
     const rows = new Map();
     const totals = new Map(dates.map(date=>[date,0]));
@@ -159,7 +182,7 @@
       const code = String(item.task_code || '').trim();
       const key = code ? 'task:' + code : 'assignment:' + item.id;
       const name = item.activity_name || code || '-';
-      const row = rows.get(key) || {key, taskCode:code, assignmentId:code ? '' : String(item.id), label:code && code !== name ? `${name} (${code})` : name, firstDate:start, qtyByDate:new Map(), total:0};
+      const row = rows.get(key) || {key, taskCode:code, assignmentId:code ? '' : String(item.id), label:code && code !== name ? `${name} (${code})` : name, firstDate:start, qtyByDate:new Map(), total:0, holidayTotal:0};
       rows.set(key,row);
       if(start < row.firstDate) row.firstDate = start;
       const qty = numberValue(item.planned_qty);
@@ -167,16 +190,22 @@
         row.qtyByDate.set(date,(row.qtyByDate.get(date) || 0) + qty);
         totals.set(date,totals.get(date) + qty);
         row.total += qty;
+        if(!workDate.get(date)) row.holidayTotal += qty;
       });
     });
     const days = dates.map(date=>{
       const quantity = totals.get(date);
-      return {date, quantity, spare:capacity > 0 ? capacity - quantity : null, over:capacity > 0 && quantity > capacity + 1e-9};
+      return {date, work:workDate.get(date), quantity, spare:capacity > 0 ? capacity - quantity : null, over:capacity > 0 && quantity > capacity + 1e-9};
     });
+    const totalManDays = days.reduce((sum,day)=>sum + day.quantity,0);
+    const holidayManDays = days.reduce((sum,day)=>sum + (day.work ? 0 : day.quantity),0);
     return {
       rangeStart, rangeEnd, capacity, days,
       rows:[...rows.values()].sort((a,b)=>a.firstDate.localeCompare(b.firstDate) || a.label.localeCompare(b.label)),
-      totalManDays:days.reduce((sum,day)=>sum + day.quantity,0),
+      totalManDays,
+      workManDays:totalManDays - holidayManDays,
+      holidayManDays,
+      holidayDaysWithLoad:days.filter(day=>!day.work && day.quantity > 0).length,
       peak:days.reduce((max,day)=>Math.max(max,day.quantity),0),
       overDays:days.filter(day=>day.over).length
     };
@@ -427,6 +456,7 @@
     .rp-table .rp-overload-gantt .rp-gantt-total{font-family:var(--mono);color:var(--charcoal)}
     .rp-table .rp-overload-gantt .rp-gantt-total.over{background:#FEE2E2;color:#B91C1C}
     .rp-gantt-edit{padding:0;border:0;background:none;color:#1E40AF;font:inherit;font-weight:700;text-align:left;cursor:pointer}.rp-gantt-edit:hover{text-decoration:underline}
+    .rp-table .rp-duration small{display:block;font:9.5px var(--body);color:var(--muted)}.rp-table td.rp-muted{color:var(--muted)}
     .rp-dialog.rp-dialog-wide{width:min(780px,calc(100vw - 28px))}
     .rp-timesheet-open{padding:0;border:0;background:none;color:#1E40AF;font:inherit;text-align:left;cursor:pointer}.rp-timesheet-open:hover b{text-decoration:underline}.rp-timesheet-open:focus-visible{outline:2px solid currentColor;outline-offset:2px}.rp-timesheet-icon{font-size:11px}
     .rp-dialog.rp-dialog-timesheet{width:min(1280px,calc(100vw - 28px))}
@@ -441,6 +471,8 @@
     .rp-table.rp-timesheet thead th:first-child{z-index:4}
     .rp-table.rp-timesheet .rp-ts-sum{min-width:58px;background:#F8FAFC;font-family:var(--mono);font-weight:700;text-align:right}
     .rp-table.rp-timesheet td.wkend,.rp-table.rp-timesheet th.wkend{background:#F8FAFC}
+    .rp-table.rp-timesheet td.holwork{box-shadow:inset 0 -2px 0 #F59E0B}.rp-table.rp-timesheet th.wkend{color:#94A3B8}
+    .rp-hol-note{color:#B45309 !important}.rp-ts-sum small.rp-hol-note,.rp-mandays small.rp-hol-note{display:block;font-size:9.5px}
     .rp-table.rp-timesheet thead th.over{background:#FEE2E2;color:#B91C1C}
     .rp-ts-qty{display:inline-block;min-width:22px;padding:1px 3px;border-radius:4px;background:#2563EB;color:#fff;font:700 10.5px var(--mono)}
     .rp-table.rp-timesheet tfoot th,.rp-table.rp-timesheet tfoot td{position:sticky;background:#F1F5F9;font-family:var(--mono);font-weight:700}
@@ -488,6 +520,10 @@
     let assignmentResourceId = '';
     let assignmentSort = {key:'',dir:1}, assignmentSortData = [], showAllAssignments = false;
     let activeDialog = null;
+    const WorkCal = root.WorkCalendar || null;
+    let workCal = null;
+    const isWorkDay = date => !workCal || WorkCal.isWorkDay(workCal, date);
+    const workPredicate = () => workCal ? isWorkDay : undefined;
 
     const url = table => baseUrl + '/rest/v1/' + table;
     async function api(table, method, payload, query){
@@ -529,6 +565,7 @@
         tasks = [];
         showToast('โหลด Activities ไม่สำเร็จ: ' + error.message,true);
       }
+      if(WorkCal) workCal = (await WorkCal.load({baseUrl, headers})).calendar;
       render();
     }
     function render(){
@@ -546,7 +583,7 @@
       container.innerHTML = `
         <div class="rp-head">
           <div><h2>Resource Planning</h2><p>วางแผนกำลังคน เครื่องจักร และผู้รับเหมา พร้อมตรวจ Capacity แบบรายวัน</p></div>
-          <div class="rp-actions">${viewOnly?'':`<button class="rp-btn primary" id="rpAddAssignment">+ Assign Resource</button><button class="rp-btn" id="rpAddResource">+ New Resource</button><button class="rp-btn" id="rpImportExcel">Import Excel</button><button class="rp-btn" id="rpExportExcel">Export Excel</button><input id="rpImportFile" type="file" accept=".xlsx,.xls" hidden>`}</div>
+          <div class="rp-actions">${WorkCal ? `<button class="rp-btn" id="rpWorkCalendar" title="${esc('ตั้งค่าวันทำงานและวันหยุด — ใช้ร่วมกับ Project Schedule (Gantt) · ' + WorkCal.describe(workCal))}">📅 ปฏิทินการทำงาน</button>` : ''}${viewOnly?'':`<button class="rp-btn primary" id="rpAddAssignment">+ Assign Resource</button><button class="rp-btn" id="rpAddResource">+ New Resource</button><button class="rp-btn" id="rpImportExcel">Import Excel</button><button class="rp-btn" id="rpExportExcel">Export Excel</button><input id="rpImportFile" type="file" accept=".xlsx,.xls" hidden>`}</div>
         </div>
         ${viewOnly?'':'<div class="rp-import-note">Excel ใช้ 2 ชีต: <b>Resources</b> และ <b>Assignments</b> · เพิ่ม/แก้ไขโดยกรอกข้อมูล · ลบแถวโดยใส่ <b>DELETE</b> ในคอลัมน์ <b>Action</b> · Resources ระบุด้วย <b>Resource Code</b> · Assignments ระบุด้วย <b>Resource Code + Task Code + Seq</b> (Seq = ช่วงที่ 1, 2, … เรียงตาม Start Date — ถ้า Resource เข้างานหลายช่วงใน Activity เดียวกันให้เพิ่มแถวและใส่ Seq ต่อกัน) · ถ้าเปลี่ยน Code จะถือเป็นรายการใหม่ (ให้ DELETE แถวเดิม)</div>'}
         <div class="rp-toolbar">
@@ -581,13 +618,15 @@
       if(!summary.rows.length) return '<div class="rp-empty">ยังไม่มี Resource — เพิ่ม Resource ก่อนเริ่มวางแผน</div>';
       const taskCodes = new Map(tasks.filter(task=>task.task_code).map(task=>[task.task_code.trim(),task.task_code]));
       const header = summary.weeks.map(week=>`<th class="rp-util">${esc(week.label)}<small>${esc(week.end.slice(5))}</small></th>`).join('');
-      const resourceDays = sumResourceDays(assignments, rangeStart, rangeEnd);
+      const resourceDays = sumResourceDays(assignments, rangeStart, rangeEnd, workPredicate());
       const body = summary.rows.map(({resource,values},rowIndex)=>{
-        const days = resourceDays.get(String(resource.id)) || {total:0, inRange:0};
+        const days = resourceDays.get(String(resource.id)) || {total:0, inRange:0, holiday:0, inRangeHoliday:0};
         const dayUnit = /^(person|man|คน)/i.test(resource.unit || '') ? 'Man-day' : `${resource.unit || 'Unit'}-day`;
+        const holidayNote = days.holiday > 0 ? `<small class="rp-hol-note">วันทำงาน ${fmt(days.total - days.holiday)} · วันหยุด ${fmt(days.holiday)}</small>` : '';
+        const holidayTitle = workCal ? ` (วันทำงาน ${fmt(days.total - days.holiday)} · วันหยุด ${fmt(days.holiday)}) · ช่วงที่เลือก ${fmt(days.inRange)} (วันทำงาน ${fmt(days.inRange - days.inRangeHoliday)} · วันหยุด ${fmt(days.inRangeHoliday)})` : ` · ช่วงที่เลือก ${fmt(days.inRange)}`;
         return `
         <tr><td><button type="button" class="rp-timesheet-open" data-resource-id="${esc(resource.id)}" title="เปิด Timesheet กำลังพลรายวัน" aria-label="${esc('เปิด Timesheet กำลังพลรายวัน: ' + resource.name)}"><b>${esc(resource.name)}</b> <span class="rp-timesheet-icon" aria-hidden="true">📅</span></button><br><span class="rp-type">${esc(resource.resource_type)}</span> ${esc(resource.unit)} · Cap ${fmt(resource.capacity)}</td>
-          <td class="rp-mandays" title="${esc(`${dayUnit} สะสมทั้งโครงการ ${fmt(days.total)} · ช่วงที่เลือก ${fmt(days.inRange)}`)}"><b>${fmt(days.total)}</b> <span class="rp-type">${esc(dayUnit)}</span><small>ช่วงที่เลือก ${fmt(days.inRange)}</small></td>
+          <td class="rp-mandays" title="${esc(`${dayUnit} สะสมทั้งโครงการ ${fmt(days.total)}${holidayTitle}`)}"><b>${fmt(days.total)}</b> <span class="rp-type">${esc(dayUnit)}</span><small>ช่วงที่เลือก ${fmt(days.inRange)}</small>${holidayNote}</td>
           ${values.map((value,weekIndex)=>{
             const ratio = value.capacity > 0 ? value.peak / value.capacity : 0;
             const label = `${fmt(value.peak)} / ${fmt(value.capacity)}<small>${Math.round(ratio*100)}%</small>`;
@@ -787,7 +826,19 @@
     }
     function renderResources(){
       if(!resources.length) return '<div class="rp-empty">ยังไม่มีข้อมูล Resource Master</div>';
-      return `<table class="rp-table"><thead><tr><th>Code</th><th>Name</th><th>Type</th><th class="num">Capacity</th><th>Unit</th><th class="num">Cost/Day</th><th>Active</th><th>Notes</th>${viewOnly?'':'<th></th>'}</tr></thead><tbody>${resources.map(item=>`<tr class="${item.is_active===false?'rp-inactive':''}"><td><b>${esc(item.resource_code)}</b></td><td class="rp-cell-wrap">${esc(item.name)}</td><td><span class="rp-type">${esc(item.resource_type)}</span></td><td class="num">${fmt(item.capacity)}</td><td>${esc(item.unit)}</td><td class="num">${fmt(item.daily_cost)}</td><td>${item.is_active===false?'No':'Yes'}</td><td class="rp-cell-wrap">${esc(item.notes)}</td>${viewOnly?'':`<td><div class="actions"><button class="icon-btn rp-edit-resource" data-id="${esc(item.id)}">แก้ไข</button><button class="icon-btn rp-delete-resource" data-id="${esc(item.id)}">ลบ</button></div></td>`}</tr>`).join('')}</tbody></table>`;
+      const periods = resourceActivePeriods(assignments, workPredicate());
+      const periodCells = item => {
+        const p = periods.get(String(item.id));
+        if(!p) return '<td class="num rp-muted">—</td><td class="num rp-muted">—</td><td class="num rp-muted">—</td>';
+        const gap = p.duration - p.workDays;
+        const parts = [];
+        if(gap > 0) parts.push(`ทำงาน ${fmt(p.workDays)} วัน · ว่าง ${fmt(gap)}`);
+        if(workCal && p.calendarWorkDays !== p.duration) parts.push(`วันทำงานตามปฏิทิน ${fmt(p.calendarWorkDays)}`);
+        if(p.holidayWorkDays > 0) parts.push(`<span class="rp-hol-note">ทำงานวันหยุด ${fmt(p.holidayWorkDays)} วัน</span>`);
+        const note = parts.length ? `<small>${parts.join(' · ')}</small>` : '';
+        return `<td class="num">${esc(p.start)}</td><td class="num">${esc(p.end)}</td><td class="num rp-duration" title="${esc(`${p.start} → ${p.end} · ${p.duration} วันปฏิทิน · มีงาน ${p.workDays} วัน${workCal ? ` · วันทำงานตามปฏิทิน ${p.calendarWorkDays} วัน · มีงานในวันหยุด ${p.holidayWorkDays} วัน` : ''}`)}">${fmt(p.duration)} วัน${note}</td>`;
+      };
+      return `<table class="rp-table"><thead><tr><th>Code</th><th>Name</th><th>Type</th><th class="num">Capacity</th><th>Unit</th><th class="num">Cost/Day</th><th class="num" title="วันเริ่ม Assignment แรก (ไม่รวม Cancelled)">Start Date</th><th class="num" title="วันจบ Assignment สุดท้าย (ไม่รวม Cancelled)">End Date</th><th class="num" title="จำนวนวันปฏิทินตั้งแต่ Start ถึง End">Duration</th><th>Active</th><th>Notes</th>${viewOnly?'':'<th></th>'}</tr></thead><tbody>${resources.map(item=>`<tr class="${item.is_active===false?'rp-inactive':''}"><td><b>${esc(item.resource_code)}</b></td><td class="rp-cell-wrap">${esc(item.name)}</td><td><span class="rp-type">${esc(item.resource_type)}</span></td><td class="num">${fmt(item.capacity)}</td><td>${esc(item.unit)}</td><td class="num">${fmt(item.daily_cost)}</td>${periodCells(item)}<td>${item.is_active===false?'No':'Yes'}</td><td class="rp-cell-wrap">${esc(item.notes)}</td>${viewOnly?'':`<td><div class="actions"><button class="icon-btn rp-edit-resource" data-id="${esc(item.id)}">แก้ไข</button><button class="icon-btn rp-delete-resource" data-id="${esc(item.id)}">ลบ</button></div></td>`}</tr>`).join('')}</tbody></table>`;
     }
     function bindEvents(){
       bindAssignmentFilter();
@@ -824,11 +875,13 @@
       container.querySelectorAll('.rp-edit-assignment').forEach(button=>button.addEventListener('click',()=>editAssignment(button.dataset.id)));
       container.querySelectorAll('.rp-delete-assignment').forEach(button=>button.addEventListener('click',()=>deleteRecord('resource_planning_assignments', button.dataset.id, 'ลบ Assignment นี้?')));
       container.querySelectorAll('.rp-timesheet-open').forEach(button=>button.addEventListener('click',()=>openTimesheetDialog(button.dataset.resourceId,'range')));
+      const calendarButton = document.getElementById('rpWorkCalendar');
+      if(calendarButton) calendarButton.addEventListener('click',()=>WorkCal.openDialog({baseUrl, headers, showToast, viewOnly, onSaved:calendar=>{ workCal = calendar; render(); }}));
     }
     function openTimesheetDialog(resourceId, scope){
       const resource = resources.find(row=>String(row.id)===String(resourceId));
       if(!resource){ showToast('ไม่พบ Resource',true); return; }
-      const sheet = scope === 'all' ? buildResourceTimesheet(resource, assignments) : buildResourceTimesheet(resource, assignments, rangeStart, rangeEnd);
+      const sheet = scope === 'all' ? buildResourceTimesheet(resource, assignments, '', '', workPredicate()) : buildResourceTimesheet(resource, assignments, rangeStart, rangeEnd, workPredicate());
       const unit = resource.unit || '';
       const thaiDay = ['อา','จ','อ','พ','พฤ','ศ','ส'];
       const monthFmt = new Intl.DateTimeFormat('th-TH',{month:'short',timeZone:'UTC'});
@@ -841,22 +894,25 @@
       }else{
         const dayClass = day => {
           const weekday = new Date(day.date + 'T00:00:00Z').getUTCDay();
-          return [weekday === 0 || weekday === 6 ? 'wkend' : '', day.over ? 'over' : ''].filter(Boolean).join(' ');
+          const off = workCal ? !day.work : weekday === 0 || weekday === 6;
+          return [off ? 'wkend' : '', workCal && !day.work && day.quantity > 0 ? 'holwork' : '', day.over ? 'over' : ''].filter(Boolean).join(' ');
         };
+        const dayTitle = day => day.date + (workCal && !day.work ? ' — ' + WorkCal.dayInfo(workCal, day.date).label : '');
         const cls = day => { const c = dayClass(day); return c ? ` class="${c}"` : ''; };
         const head = sheet.days.map((day,index)=>{
           const date = new Date(day.date + 'T00:00:00Z');
           const showMonth = index === 0 || day.date.slice(8) === '01';
-          return `<th scope="col"${cls(day)} title="${esc(day.date)}"><time datetime="${day.date}">${showMonth ? `<small>${esc(monthFmt.format(date))}</small>` : '<small>&nbsp;</small>'}${day.date.slice(8)}<small>${thaiDay[date.getUTCDay()]}</small></time></th>`;
+          return `<th scope="col"${cls(day)} title="${esc(dayTitle(day))}"><time datetime="${day.date}">${showMonth ? `<small>${esc(monthFmt.format(date))}</small>` : '<small>&nbsp;</small>'}${day.date.slice(8)}<small>${thaiDay[date.getUTCDay()]}</small></time></th>`;
         }).join('');
+        const splitSmall = (total, holiday) => workCal && holiday > 0 ? `<small class="rp-hol-note" title="วันทำงาน ${fmt(total - holiday)} · วันหยุด ${fmt(holiday)}">หยุด ${fmt(holiday)}</small>` : '';
         const rows = sheet.rows.map(row=>{
           const label = viewOnly ? esc(row.label) : `<button type="button" class="rp-gantt-edit" data-task-code="${esc(row.taskCode)}" data-assignment-id="${esc(row.assignmentId)}" title="ปรับจำนวนคนรายวันของ Activity นี้">✎ ${esc(row.label)}</button>`;
-          return `<tr><th scope="row">${label}</th><td class="rp-ts-sum">${fmt(row.total)}</td>${sheet.days.map(day=>{
+          return `<tr><th scope="row">${label}</th><td class="rp-ts-sum">${fmt(row.total)}${splitSmall(row.total, row.holidayTotal)}</td>${sheet.days.map(day=>{
             const qty = row.qtyByDate.get(day.date);
             return `<td${cls(day)}>${qty ? `<span class="rp-ts-qty">${fmt(qty)}</span>` : ''}</td>`;
           }).join('')}</tr>`;
         }).join('');
-        const totalRow = sheet.days.map(day=>`<td${cls(day)} title="${esc(`${day.date}: ${fmt(day.quantity)} / ${fmt(sheet.capacity)} ${unit}`)}">${day.quantity ? fmt(day.quantity) : '0'}</td>`).join('');
+        const totalRow = sheet.days.map(day=>`<td${cls(day)} title="${esc(`${dayTitle(day)}: ${fmt(day.quantity)} / ${fmt(sheet.capacity)} ${unit}`)}">${day.quantity ? fmt(day.quantity) : '0'}</td>`).join('');
         const spareRow = sheet.capacity > 0 ? `<tr class="rp-ts-spare"><th scope="row">เหลือ (+) / เกิน (−) เทียบ Cap ${fmt(sheet.capacity)}</th><td class="rp-ts-sum"></td>${sheet.days.map(day=>{
           const spare = day.spare;
           const state = spare < -1e-9 ? 'neg' : spare > 1e-9 ? 'pos' : 'zero';
@@ -865,15 +921,16 @@
         body = `<div class="rp-ts-scroll"><table class="rp-table rp-timesheet">
           <thead><tr><th scope="col">Activity (${sheet.rows.length})</th><th scope="col" class="rp-ts-sum">รวม<small>${esc(unit)}-day</small></th>${head}</tr></thead>
           <tbody>${rows}</tbody>
-          <tfoot><tr class="rp-ts-total"><th scope="row">Man Power รวม/วัน</th><td class="rp-ts-sum">${fmt(sheet.totalManDays)}</td>${totalRow}</tr>${spareRow}</tfoot>
+          <tfoot><tr class="rp-ts-total"><th scope="row">Man Power รวม/วัน</th><td class="rp-ts-sum">${fmt(sheet.totalManDays)}${splitSmall(sheet.totalManDays, sheet.holidayManDays)}</td>${totalRow}</tr>${spareRow}</tfoot>
         </table></div>`;
       }
-      const stats = sheet.days.length ? `${esc(sheet.rangeStart)} → ${esc(sheet.rangeEnd)} · ${sheet.days.length} วัน · ${sheet.rows.length} Activities · Peak ${fmt(sheet.peak)} / Cap ${fmt(sheet.capacity)} ${esc(unit)} · รวม ${fmt(sheet.totalManDays)} ${esc(unit)}-day · <span class="${sheet.overDays ? 'rp-ts-alert' : ''}">เกิน Capacity ${sheet.overDays} วัน</span>` : '';
+      const holidayStats = workCal ? ` · <span title="Man-day ที่ตกในวันทำงานตามปฏิทิน">วันทำงาน ${fmt(sheet.workManDays)}</span> · <span class="${sheet.holidayManDays ? 'rp-hol-note' : ''}" title="Man-day ที่ตกในวันหยุด (ประจำสัปดาห์ + วันหยุดพิเศษ) — ${sheet.holidayDaysWithLoad} วัน">วันหยุด ${fmt(sheet.holidayManDays)} (${sheet.holidayDaysWithLoad} วัน)</span>` : '';
+      const stats = sheet.days.length ? `${esc(sheet.rangeStart)} → ${esc(sheet.rangeEnd)} · ${sheet.days.length} วัน · ${sheet.rows.length} Activities · Peak ${fmt(sheet.peak)} / Cap ${fmt(sheet.capacity)} ${esc(unit)} · รวม ${fmt(sheet.totalManDays)} ${esc(unit)}-day${holidayStats} · <span class="${sheet.overDays ? 'rp-ts-alert' : ''}">เกิน Capacity ${sheet.overDays} วัน</span>` : '';
       const dialog = openDialog('Timesheet กำลังพล — ' + resource.name, `
         <div class="rp-form">
           <div class="rp-daily-fill">${scopeSelect}<div class="rp-note" style="margin:0 0 6px">${stats}</div></div>
           ${body}
-          <div class="rp-note">ตัวเลข = จำนวน ${esc(unit)} ตามแผนของแต่ละ Activity ต่อวัน (ไม่รวม Cancelled) · แถวล่าง: <b class="rp-ts-pos">+ เหลือ</b> เพิ่มคนให้งานอื่นได้ · <b class="rp-ts-neg">− เกิน</b> ต้องลดหรือเลื่อนงาน${viewOnly ? '' : ' · คลิกชื่อ Activity เพื่อปรับจำนวนรายวัน'}</div>
+          <div class="rp-note">ตัวเลข = จำนวน ${esc(unit)} ตามแผนของแต่ละ Activity ต่อวัน (ไม่รวม Cancelled)${workCal ? ' · คอลัมน์สีเทา = วันหยุดตามปฏิทินการทำงาน (ขอบส้ม = มีคนทำงานวันหยุด)' : ''} · แถวล่าง: <b class="rp-ts-pos">+ เหลือ</b> เพิ่มคนให้งานอื่นได้ · <b class="rp-ts-neg">− เกิน</b> ต้องลดหรือเลื่อนงาน${viewOnly ? '' : ' · คลิกชื่อ Activity เพื่อปรับจำนวนรายวัน'}</div>
         </div>`);
       dialog.classList.add('rp-dialog-timesheet');
       dialog.querySelector('#rpTsScope').addEventListener('change',event=>openTimesheetDialog(resource.id,event.target.value));
@@ -1250,7 +1307,7 @@
     loadData();
   }
 
-  const api = {datesBetween,buildDailyLoad,summarizeByWeek,sumResourceDays,calculateManDaysByTask,buildOverloadTimeline,buildResourceTimesheet,detectTaskDates,linkedAssignmentDateUpdates,parseResourceImportRows,parseAssignmentImportRows,resolveAssignmentImportIds,splitDailyQuantities,planAssignmentSplit,createRenderer};
+  const api = {datesBetween,buildDailyLoad,summarizeByWeek,sumResourceDays,resourceActivePeriods,calculateManDaysByTask,buildOverloadTimeline,buildResourceTimesheet,detectTaskDates,linkedAssignmentDateUpdates,parseResourceImportRows,parseAssignmentImportRows,resolveAssignmentImportIds,splitDailyQuantities,planAssignmentSplit,createRenderer};
   root.ResourcePlanning = api;
   if(typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

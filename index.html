@@ -690,6 +690,20 @@
   .gantt-io-btn-add{border-color:#16A34A;color:#16A34A;}
   .gantt-io-btn-add:hover{background:#16A34A;color:#fff;}
   .scpa-wrap{max-width:100%;overflow:auto;border:1px solid var(--border);border-radius:8px;}
+  .sch-scv .scv-chart{position:relative;height:360px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:10px;margin-bottom:10px;}
+  .sch-scv .scv-table-wrap{max-height:calc(100vh - 260px);min-height:300px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:#fff;}
+  .sch-scv .scv-table{width:100%;border-collapse:separate;border-spacing:0;font-size:12px;}
+  .sch-scv .scv-table th{position:sticky;top:0;z-index:2;background:#EEF2F7;border-bottom:1px solid var(--line);padding:8px 6px;font-size:11px;font-weight:800;color:var(--charcoal);text-align:center;white-space:normal;line-height:1.25;}
+  .sch-scv .scv-table td{border-bottom:1px solid #EEF1F4;padding:3px 6px;white-space:nowrap;}
+  .sch-scv .scv-table td:first-child{position:sticky;left:0;z-index:1;background:#fff;}
+  .sch-scv .scv-table th:first-child{left:0;z-index:3;}
+  .sch-scv .scv-table td.num{text-align:right;font-family:var(--mono);font-size:11.5px;}
+  .sch-scv .scv-table tr.cur td{background:#FFFBEB;}
+  .sch-scv .scv-table tr.cur td:first-child{box-shadow:inset 3px 0 0 #F59E0B;}
+  .sch-scv .scv-table tr.sel td{background:#DBEAFE;}
+  .sch-scv .scv-table tr.sel td:first-child{box-shadow:inset 3px 0 0 #2563EB;}
+  .sch-scv .scv-table tbody tr{cursor:pointer;}
+  .sch-scv .scv-pos{color:#15803D;font-weight:700;} .sch-scv .scv-neg{color:var(--danger);font-weight:700;}
   .scpa-table{width:max-content;min-width:100%;border-collapse:collapse;font-size:11.5px;}
   .scpa-table th,.scpa-table td{padding:5px 7px;border-bottom:1px solid #EEF1F4;text-align:left;white-space:nowrap;}
   .scpa-table th{position:sticky;top:0;background:#F8F9FA;color:var(--muted);z-index:1;}
@@ -758,6 +772,12 @@
   .gantt-bar{position:absolute;top:11px;height:18px;border-radius:5px;box-shadow:0 1px 2px rgba(0,0,0,.12);cursor:pointer;}
   .gantt-bar .lbl{position:absolute;left:calc(100% + 6px);top:50%;transform:translateY(-50%);font-size:11px;color:var(--muted);white-space:nowrap;}
   .gantt-milestone{position:absolute;top:12px;width:16px;height:16px;transform:translateX(-8px) rotate(45deg);border-radius:3px;box-shadow:0 1px 2px rgba(0,0,0,.12);cursor:pointer;}
+  .gantt-summary-bar{position:absolute;top:9px;height:8px;background:#1E293B;z-index:1;}
+  .gantt-summary-bar::before,.gantt-summary-bar::after{content:"";position:absolute;top:100%;border-style:solid;border-width:6px 6px 0 6px;border-color:#1E293B transparent transparent transparent;}
+  .gantt-summary-bar::before{left:0;}
+  .gantt-summary-bar::after{right:0;}
+  .gantt-summary-done{display:block;height:100%;background:#16A34A;}
+  .gantt-summary-dates{position:absolute;top:8px;font-size:10px;line-height:12px;color:var(--muted);white-space:nowrap;pointer-events:none;}
   /* ป้ายชื่อกิจกรรมลอยอยู่เหนือแท่งงานในกราฟ (แบบ Primavera P6) — ไม่รับ mouse event เพื่อไม่ให้บัง tooltip ของแท่ง */
   .gantt-bar-name{position:absolute;top:-1px;font-size:10px;line-height:12px;font-weight:700;color:#0F172A;white-space:nowrap;pointer-events:none;text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 2px #fff;}
   .gantt-io-chk{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--charcoal);cursor:pointer;user-select:none;}
@@ -1004,7 +1024,7 @@
 <script src="engineering-document-v2.js"></script>
 <script src="ms-project-gantt.js"></script>
 <script src="project-scurve.js"></script>
-<script src="resource-planning.js?v=20261221-16"></script>
+<script src="resource-planning.js?v=20261221-18"></script>
 <script>
   // Safety Finding — รูปที่อัพโหลดไว้ก่อนหน้า (คอลัมน์ photo_urls เดิม) ให้ถือว่าอยู่ในหมวด Open Picture
   // ใช้เฉพาะกรณีที่ยังไม่มีข้อมูลใน photo_urls_open / photo_urls_close (เรคคอร์ดเก่าที่ยังไม่เคยแก้ไข)
@@ -1190,7 +1210,7 @@
       .view-only-mode .ed2-import,
       .view-only-mode #schImportBtn, .view-only-mode #schReplaceImportBtn,
       .view-only-mode #schAddTaskBtn,
-      .view-only-mode #schWbsWeightBtn, .view-only-mode #schPhaseWeightBtn, .view-only-mode #scurveManualBtn, .view-only-mode #scurvePhaseManualBtn,
+      .view-only-mode #schWbsWeightBtn, .view-only-mode #schPhaseWeightBtn, .view-only-mode #schManDayWeightBtn, .view-only-mode #scurveManualBtn, .view-only-mode #scurvePhaseManualBtn,
       .view-only-mode #btnAddKpiCategory, .view-only-mode #btnEditPlan, .view-only-mode #btnEditThis,
       .view-only-mode .rm-row, .view-only-mode .wbsw-del, .view-only-mode .phw-del, .view-only-mode .scmp-del {
         display: none !important;
@@ -5793,18 +5813,24 @@
 
         const resourceTaskCodes = new Set();
         const resourceSummaryByTask = new Map();
+        let resourceAssignmentsForWeight = [];
+        let resourceByIdForWeight = new Map();
+        let resourceManDayError = '';
         let resourceAssignmentError = '';
         try{
           const [resourceAssignments, resourceList] = await Promise.all([
             fetchAllRows(SUPABASE_URL + '/rest/v1/resource_planning_assignments?select=task_code,resource_id,planned_qty,start_date,end_date&task_code=not.is.null&status=neq.Cancelled&order=start_date.asc,id.asc'),
-            fetchAllRows(SUPABASE_URL + '/rest/v1/resource_planning_resources?select=id,name,resource_code,unit').catch(()=>[])
+            fetchAllRows(SUPABASE_URL + '/rest/v1/resource_planning_resources?select=id,name,resource_code,unit')
+              .catch(error=>{ resourceManDayError = 'โหลด Resource Master ไม่สำเร็จ: ' + error.message; return []; })
           ]);
-          const resourceById = new Map(resourceList.map(res=>[String(res.id), res]));
+          resourceAssignmentsForWeight = resourceAssignments;
+          resourceByIdForWeight = new Map(resourceList.map(res=>[String(res.id), res]));
+          if(!resourceList.length && !resourceManDayError) resourceManDayError = 'ไม่พบ Resource Master สำหรับระบุหน่วย Man-day';
           resourceAssignments.forEach(item=>{
             const code = item.task_code?.trim();
             if(!code) return;
             resourceTaskCodes.add(code);
-            const res = resourceById.get(String(item.resource_id)) || {};
+            const res = resourceByIdForWeight.get(String(item.resource_id)) || {};
             const key = String(item.resource_id);
             const byRes = resourceSummaryByTask.get(code) || new Map();
             const entry = byRes.get(key) || { name: res.name || res.resource_code || 'Resource', unit: res.unit || '', periods: [] };
@@ -5814,6 +5840,7 @@
           });
         }catch(e){
           resourceAssignmentError = 'โหลดสถานะการจัดสรร Resource ไม่สำเร็จ: ' + e.message;
+          resourceManDayError = resourceAssignmentError;
         }
         const resourceSummaryFor = code => Array.from((resourceSummaryByTask.get(String(code ?? '').trim()) || new Map()).values());
         const resourceSummaryTitle = code => resourceSummaryFor(code)
@@ -5886,15 +5913,21 @@
         let schZoom = 'month';
         // แสดงชื่อกิจกรรมกำกับแท่งงานในกราฟ (ค่าเริ่มต้นเปิด) — จำค่าไว้ต่อเบราว์เซอร์
         let schViewMode = 'gantt'; // 'gantt' | 'table' | 'scurve'
+        let scurveCutoff = null;
         let lastFiltered = [];
         const schCollapsed = new Set();
         const schExpandedSub = new Set(); // task_code ที่กำลังเปิดดู Sub Activities
-        const schFilters = { pkg:'all', disc:'all', wbsDisc:'all', area:'all', statusSet: new Set(['Not Started','In Progress','Completed','Delay']), q:'', groupBy1:'package', groupBy2:'area', sortBy:'task_code' };
-        const ALL_STATUS_OPTS = ['Not Started','In Progress','Completed','Delay'];
+        const schFilters = { pkg:'all', disc:'all', wbsDisc:'all', area:'all', statusSet: new Set(['Not Started','In Progress','Completed','Delay','Late Start']), q:'', groupBy1:'package', groupBy2:'area', sortBy:'task_code' };
+        const ALL_STATUS_OPTS = ['Not Started','In Progress','Completed','Delay','Late Start'];
         function isRowDelayed(r){
           if(r.status_code === 'Completed') return false;
           if(!r.end_date) return false;
           return todayISO() > r.end_date;
+        }
+        function isRowLateStart(r){
+          if(r.status_code === 'Completed' || r.status_code === 'In Progress' || Number(r.progress_pct) > 0) return false;
+          if(!r.start_date) return false;
+          return todayISO() > r.start_date;
         }
         function updateStatusBtnLabel(){
           const btn = document.getElementById('schStatusBtn');
@@ -6220,6 +6253,7 @@
                   <label><input type="checkbox" class="sch-status-cb" value="In Progress" checked> <i class="sch-ms-dot" style="background:#2563EB;"></i> In Progress</label>
                   <label><input type="checkbox" class="sch-status-cb" value="Completed" checked> <i class="sch-ms-dot" style="background:#16A34A;"></i> Completed</label>
                   <label><input type="checkbox" class="sch-status-cb" value="Delay" checked> <i class="sch-ms-dot" style="background:#DC2626;"></i> Delay (เลยกำหนดยังไม่เสร็จ)</label>
+                  <label><input type="checkbox" class="sch-status-cb" value="Late Start" checked> <i class="sch-ms-dot" style="background:#F59E0B;"></i> Late Start (Delay ยังไม่เริ่มงาน)</label>
                 </div>
               </div>
               <div class="fld"><label>ค้นหา</label><input type="text" id="schSearch" placeholder="Task code / ชื่องาน / Sub Activity..." style="width:190px;"></div>
@@ -6256,6 +6290,7 @@
               <input id="schImportFile" type="file" accept=".xlsx,.xls" hidden>
               <button class="gantt-io-btn" id="schWbsWeightBtn" type="button" title="แก้ % Weight ของแต่ละ Discipline หรือเพิ่ม/ลบ Discipline ที่ใช้คำนวณ Overall Progress (Weighted WBS)">⚙️ Discipline / Weight</button>
               <button class="gantt-io-btn" id="schPhaseWeightBtn" type="button" title="แก้ % Weight ของแต่ละ Phase (CON/PRO/ENG/ASB/...) หรือเพิ่ม/ลบ Phase ที่ใช้รวมเข้า Overall Progress">⚙️ Phase / Weight</button>
+              <button class="gantt-io-btn" id="schManDayWeightBtn" type="button" title="Preview และปรับ Weight Factor ของ Activities ตาม Man-day จาก Resource Planning">⚖️ Weight จาก Man-day</button>
             </div>
             <div id="schGanttHost"></div>
           </div>
@@ -6823,6 +6858,115 @@
           }
         }
 
+        function openManDayWeightsModal(){
+          const modal = document.getElementById('modalContent');
+          const phaseOptions = Array.from(new Set(data.map(row=>String(row.discipline || '').trim()).filter(Boolean))).sort();
+          const initialPhase = phaseOptions.find(phase=>phase.toUpperCase()==='CON') || phaseOptions[0] || '';
+          const fmtWeight = value => Number(value || 0).toLocaleString('en-US',{minimumFractionDigits:0,maximumFractionDigits:2});
+          function calculatePreview(phase, mode){
+            const phaseRows = data.filter(row=>String(row.discipline || '').trim()===phase);
+            const manDaysByCode = ResourcePlanning.calculateManDaysByTask(
+              resourceAssignmentsForWeight,
+              Array.from(resourceByIdForWeight.values()),
+              phaseRows,
+              mode
+            );
+            return phaseRows.map(row=>{
+              const code = String(row.task_code || '').trim();
+              const manDays = manDaysByCode.get(code) || 0;
+              return {row,manDays,oldWeight:Number(row.weight_factor)||0,newWeight:manDays>0?Number(manDays.toFixed(2)):Number(row.weight_factor)||0};
+            });
+          }
+          function renderPreview(){
+            const phase = document.getElementById('mdwPhase').value;
+            const mode = document.getElementById('mdwMode').value;
+            const rows = calculatePreview(phase,mode);
+            const withManDays = rows.filter(item=>item.manDays>0).length;
+            const unchanged = rows.length-withManDays;
+            document.getElementById('mdwSummary').textContent = `${rows.length} Activities · คำนวณ Man-day ได้ ${withManDays} · คง Weight เดิม ${unchanged} (ไม่มี Man-day)`;
+            document.getElementById('mdwRows').innerHTML = rows.map(({row,manDays,oldWeight,newWeight})=>
+              `<tr><td>${escapeHtml(row.package || '-')}</td><td><b>${escapeHtml(row.task_code || '-')}</b><br>${escapeHtml(row.task_name || '')}</td><td class="mdw-num">${fmtWeight(oldWeight)}</td><td class="mdw-num">${manDays>0?fmtWeight(manDays):'—'}</td><td class="mdw-num">${manDays>0?`<b>${fmtWeight(newWeight)}</b>`:`<span class="mdw-keep">คงเดิม ${fmtWeight(oldWeight)}</span>`}</td></tr>`
+            ).join('') || '<tr><td colspan="5" class="mdw-empty">ไม่พบ Activity ใน Phase นี้</td></tr>';
+            document.getElementById('mdwSaveBtn').dataset.phase = phase;
+            document.getElementById('mdwSaveBtn').dataset.mode = mode;
+          }
+          modal.innerHTML = `
+            <div class="modal-head"><h2>⚖️ Weight Factor จาก Man-day</h2><button class="modal-close" id="modalCloseBtn">&times;</button></div>
+            <div class="form-grid">
+              <div style="font-size:12px;color:var(--muted);">คำนวณ Weight Factor จากจำนวนคน × จำนวนวันของ Resource Assignments โดยใช้เฉพาะหน่วย person/man/worker/คน และไม่นับรายการ Cancelled งานที่ไม่มี Man-day จะคง Weight เดิมไว้</div>
+              ${resourceManDayError?`<div class="dash-empty" role="alert">${escapeHtml(resourceManDayError)}</div>`:''}
+              <div class="list-row">
+                <label for="mdwPhase" style="flex:0 0 90px;font-size:12.5px;color:var(--muted);align-self:center;">Phase</label>
+                <select id="mdwPhase" style="flex:1 1 auto;">${phaseOptions.map(phase=>`<option value="${escapeHtml(phase)}"${phase===initialPhase?' selected':''}>${escapeHtml(phase)}</option>`).join('')}</select>
+                <label for="mdwMode" style="flex:0 0 auto;font-size:12.5px;color:var(--muted);align-self:center;">แผนวันที่</label>
+                <select id="mdwMode" style="flex:1 1 auto;"><option value="plan">Plan</option><option value="forecast">Forecast Plan</option></select>
+              </div>
+              <div id="mdwSummary" style="font-size:12px;font-weight:600;"></div>
+              <div style="max-height:48vh;overflow:auto;border:1px solid var(--line);border-radius:8px;">
+                <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
+                  <thead><tr style="position:sticky;top:0;background:#F8FAFC;text-align:left;"><th style="padding:8px;">Package</th><th style="padding:8px;">Activity</th><th style="padding:8px;text-align:right;">Weight เดิม</th><th style="padding:8px;text-align:right;">Man-day</th><th style="padding:8px;text-align:right;">Weight ใหม่</th></tr></thead>
+                  <tbody id="mdwRows"></tbody>
+                </table>
+              </div>
+              <div style="font-size:11px;color:var(--muted);">Forecast จะเลื่อนช่วง Assignment ตามส่วนต่างระหว่างวันเริ่ม Plan กับ Forecast แล้วจำกัดให้อยู่ในช่วงวันที่ของ Activity</div>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-primary" id="mdwSaveBtn"${resourceManDayError||!phaseOptions.length?' disabled':''}>บันทึก Weight ที่คำนวณได้</button>
+              <button class="btn btn-ghost" id="mdwCancelBtn">ยกเลิก</button>
+            </div>
+            <style>
+              #mdwRows td{padding:7px 8px;border-top:1px solid #EEF1F4;vertical-align:top}
+              #mdwRows .mdw-num{text-align:right;font-family:var(--mono);white-space:nowrap}
+              #mdwRows .mdw-keep{color:var(--muted);font-family:var(--body)}
+              #mdwRows .mdw-empty{text-align:center;padding:20px;color:var(--muted)}
+            </style>`;
+          document.getElementById('modalBg').classList.add('show');
+          document.getElementById('modalCloseBtn').addEventListener('click',closeModal);
+          document.getElementById('mdwCancelBtn').addEventListener('click',closeModal);
+          document.getElementById('mdwPhase').addEventListener('change',renderPreview);
+          document.getElementById('mdwMode').addEventListener('change',renderPreview);
+          document.getElementById('mdwSaveBtn').addEventListener('click',async event=>{
+            const button = event.currentTarget;
+            const phase = button.dataset.phase;
+            const mode = button.dataset.mode;
+            const updates = calculatePreview(phase,mode).filter(item=>item.manDays>0 && Math.abs(item.newWeight-item.oldWeight)>=0.005);
+            if(!updates.length){ alert('ไม่มี Weight Factor ที่ต้องเปลี่ยน'); return; }
+            if(!confirm(`บันทึก Weight Factor จาก Man-day จำนวน ${updates.length} Activities ใน Phase ${phase} หรือไม่?`)) return;
+            button.disabled = true;
+            const originalText = button.textContent;
+            button.textContent = 'กำลังบันทึก...';
+            let saved = 0;
+            try{
+              for(const item of updates){
+                const weight = item.newWeight;
+                const response = await fetch(SUPABASE_URL + '/rest/v1/project_schedule_activities?task_code=eq.' + encodeURIComponent(item.row.task_code) + '&select=weight_factor',{
+                  method:'PATCH',headers:{...HEADERS,'Prefer':'return=representation'},body:JSON.stringify({weight_factor:weight})
+                });
+                if(!response.ok) throw new Error(`${item.row.task_code} (${response.status})`);
+                const [updated] = await response.json();
+                if(!updated || Number(updated.weight_factor) !== weight){
+                  throw new Error(`ไม่พบ Weight ที่บันทึกสำหรับ ${item.row.task_code}`);
+                }
+                item.row.weight_factor = updated.weight_factor;
+                saved++;
+              }
+            }catch(error){
+              alert(`บันทึก Weight ไม่ครบ: สำเร็จ ${saved}/${updates.length} รายการ ก่อนเกิดข้อผิดพลาด (${error.message})`);
+              button.disabled = false;
+              button.textContent = originalText;
+              if(saved){
+                if(button.isConnected) renderPreview();
+                renderGantt();
+              }
+              return;
+            }
+            closeModal();
+            renderGantt();
+            showToast(`บันทึก Weight Factor แล้ว ${saved} Activities`);
+          });
+          renderPreview();
+        }
+
         function openScurveManualModal(){
           const pkgKey = currentScurvePkgKey();
           const phaseKey = currentScurvePhaseKey();
@@ -7232,18 +7376,18 @@
           if(bucketOffset >= eOff) return 100;
           return (bucketOffset - sOff) / (eOff - sOff) * 100;
         }
-        function buildSCurveBucketOffsets(){
-          const offsets = [];
-          for(let i=0;i<=totalDays;i+=7) offsets.push(i);
-          if(offsets[offsets.length-1] !== totalDays) offsets.push(totalDays);
-          return offsets;
+        function buildSCurveWeekEnds(todayOff, startWeekday, cutoff){
+          const firstDay = Math.min(0,todayOff), lastDay = Math.max(totalDays-1,todayOff);
+          const firstEnd = firstDay + ((cutoff - startWeekday - firstDay) % 7 + 7) % 7;
+          const ends = [];
+          for(let end=firstEnd;end-7<lastDay;end+=7) ends.push(end);
+          return ends;
         }
         // ทั้งแผน (Planned) และจริง (Actual) จะใช้สูตรถ่วงน้ำหนักตาม Discipline/Phase เดียวกับ "Overall Progress (Weighted)"
         // เมื่อตัวกรองอยู่ระดับ Package (หรือ Package+Phase) — เพื่อให้ "จริง ณ วันนี้" ตรงกับการ์ด KPI เป๊ะๆ
         // ถ้าตัวกรองแคบกว่านั้น (เลือก Discipline ย่อย/Area/สถานะ/ค้นหา) หรือเลือก Package="ทั้งหมด" จะ fallback ไปใช้
         // ค่าเฉลี่ยถ่วงน้ำหนักด้วย Weight Factor แบบตรงๆ (flat) เหมือนเดิม เพราะสูตร Discipline/Phase ต้องมีข้อมูลครบทุกกลุ่มถึงมีความหมาย
-        function computePlannedSeries(rows){
-          const offsets = buildSCurveBucketOffsets();
+        function computePlannedSeries(rows, offsets){
           if(scurveWeightedModeAvailable()){
             const pkg = schFilters.pkg, phase = scurvePhaseKeyForCalc();
             return offsets.map(off=>{
@@ -7257,8 +7401,7 @@
             return { x: off, y: Math.round(weightedAvgProgress(synthetic)*100)/100 };
           });
         }
-        function computeForecastSeries(rows){
-          const offsets = buildSCurveBucketOffsets();
+        function computeForecastSeries(rows, offsets){
           if(scurveWeightedModeAvailable()){
             const pkg = schFilters.pkg, phase = scurvePhaseKeyForCalc();
             return offsets.map(off=>{
@@ -7292,19 +7435,52 @@
             return { x: dayOffset(d), y: Math.round(weightedAvgProgress(recs)*100)/100 };
           }).filter(Boolean);
         }
+        function computeSCurveWeeks(weekEnds, plannedSeries, forecastSeries, actualSeries){
+          const planByDay = new Map(plannedSeries.map(point=>[point.x,point.y]));
+          const forecastByDay = new Map(forecastSeries.map(point=>[point.x,point.y]));
+          let previousPlan = 0, previousActual = 0, actualIndex = 0;
+          return weekEnds.map(end=>{
+            const start = end - 6;
+            let latestActual = null;
+            while(actualIndex < actualSeries.length && actualSeries[actualIndex].x <= end){
+              const point = actualSeries[actualIndex++];
+              if(point.x < start) previousActual = point.y;
+              else latestActual = point;
+            }
+            const plan = planByDay.get(end);
+            const planWeek = Math.round((plan - previousPlan)*100)/100;
+            const actualWeek = latestActual ? Math.round((latestActual.y - previousActual)*100)/100 : null;
+            previousPlan = plan;
+            if(latestActual) previousActual = latestActual.y;
+            return {start, end, plan, planWeek, forecast:forecastByDay.get(end), actual:latestActual?.y ?? null, actualWeek};
+          });
+        }
         function renderSCurve(rows){
           const host = document.getElementById('schGanttHost');
+          const timelineStartUtc = Date.parse(minDateStr);
+          const startWeekday = new Date(timelineStartUtc).getUTCDay();
+          const cutoff = scurveCutoff ?? 1;
+          const weekdays = ['อาทิตย์','จันทร์','อังคาร','พุธ','พฤหัสบดี','ศุกร์','เสาร์'];
           host.innerHTML = `
-            <div style="padding:16px;">
+            <div class="sch-scv" style="padding:16px;">
               <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
                 <button type="button" class="gantt-io-btn" id="scurveManualBtn">📝 แก้ไขข้อมูลจริงย้อนหลัง</button>
                 <button type="button" class="gantt-io-btn" id="scurvePhaseManualBtn" title="บันทึก Actual ย้อนหลังแยกครบทุก Phase รายสัปดาห์หรือรายเดือน">🗓️ กรอก Actual แยกทุก Phase</button>
+                <label for="schScurveCutoff">วันตัดรอบสัปดาห์ (สิ้นสุด)</label>
+                <select id="schScurveCutoff">${weekdays.map((day,index)=>`<option value="${index}"${index===cutoff?' selected':''}>${day}</option>`).join('')}</select>
                 <span id="scurveManualNote" style="font-size:11.5px;color:var(--muted);"></span>
               </div>
               <div id="scurveInfo" style="margin-bottom:12px;font-size:13.5px;"></div>
-              <div style="position:relative;height:420px;"><canvas id="chartSCurve"></canvas></div>
-              <div style="margin-top:10px;font-size:11px;color:var(--muted);">เส้นประสีเทา = แผนฐาน (Planned) · เส้นสีส้ม = Forecast Plan จาก Forecast Start/Finish (ถ้าไม่มี Forecast จะใช้ Start/Finish ของแผนฐาน) · เส้นสีม่วง = จริง (Actual) จากค่า %Progress ที่บันทึกไว้ รวมจุดที่กรอกย้อนหลังด้วยมือ (วงกลมใหญ่)</div>
+              <div class="scv-chart"><canvas id="chartSCurve"></canvas></div>
+              <div style="margin-top:10px;font-size:11px;color:var(--muted);">เส้นประสีเทา = แผนฐาน (Planned) · เส้นสีส้ม = Forecast Plan จาก Forecast Start/Finish (ถ้าไม่มี Forecast จะใช้ Start/Finish ของแผนฐาน) · เส้นสีม่วง = จริง (Actual) จากประวัติ %Progress โดยจุดอัตโนมัติของวันนี้ใช้ %Progress และ Weight Factor ล่าสุด · จุดที่กรอกเอง (วงกลมใหญ่) ยังใช้ค่าที่กรอกไว้</div>
+              <div style="font-size:11px;color:var(--muted);">แท่งรายสัปดาห์ (แกนขวา) = ส่วนต่างจากยอดสะสม · Actual ใช้จุดล่าสุดของแต่ละสัปดาห์เทียบกับสัปดาห์ล่าสุดที่มีข้อมูล หากขาดข้อมูลให้เว้นแท่งไว้ ส่วนต่างครั้งถัดไปอาจรวมหลายสัปดาห์</div>
+              <div class="scv-table-wrap" id="schScurveWeeks" style="margin-top:10px;"></div>
             </div>`;
+          document.getElementById('schScurveCutoff').addEventListener('change',event=>{
+            scurveCutoff = Number(event.currentTarget.value);
+            renderSCurve(rows);
+            document.getElementById('schScurveCutoff').focus({preventScroll:true});
+          });
           document.getElementById('scurveManualBtn').addEventListener('click', ()=> openScurveManualModal());
           document.getElementById('scurvePhaseManualBtn').addEventListener('click',()=>{
             const pkgKey = currentScurvePkgKey();
@@ -7312,11 +7488,12 @@
             openScurvePhaseManualModal(pkgKey);
           });
           if(!rows.length){ document.getElementById('scurveInfo').textContent = 'ไม่มี Activity ในตัวกรองปัจจุบัน'; return; }
-          const plannedSeries = computePlannedSeries(rows);
-          const forecastSeries = computeForecastSeries(rows);
-          const actualSeries = computeActualSeries(rows);
-          const todayIso = todayISO();
-          const todayOff = dayOffset(todayIso);
+          const todayOff = dayOffset(todayISO());
+          const weekEnds = buildSCurveWeekEnds(todayOff,startWeekday,cutoff);
+          const offsets = [...new Set([0,totalDays,todayOff,...weekEnds])].sort((a,b)=>a-b);
+          const plannedSeries = computePlannedSeries(rows, offsets);
+          const forecastSeries = computeForecastSeries(rows, offsets);
+          const actualSeries = computeActualSeries(rows).filter(point=>point.x!==todayOff);
           const weightedModeOn = scurveWeightedModeAvailable();
           const pkgForCalc = schFilters.pkg, phaseForCalc = scurvePhaseKeyForCalc();
           function liveWeightedPct(getPct){
@@ -7326,7 +7503,7 @@
           }
           const liveActualPct0 = liveWeightedPct(r=> Number(r.progress_pct)||0);
           const liveActualToday = { x: todayOff, y: Math.round((liveActualPct0===null ? weightedAvgProgress(rows) : liveActualPct0)*100)/100 };
-          if(!actualSeries.some(p=>p.x===todayOff)) actualSeries.push(liveActualToday);
+          actualSeries.push(liveActualToday);
 
           const pkgKey = currentScurvePkgKey();
           const phaseKey = currentScurvePhaseKey();
@@ -7367,6 +7544,7 @@
             if(idx>=0) actualSeries[idx] = point; else actualSeries.push(point);
           });
           actualSeries.sort((a,b)=>a.x-b.x);
+          const weeks = computeSCurveWeeks(weekEnds, plannedSeries, forecastSeries, actualSeries);
           const noteEl = document.getElementById('scurveManualNote');
           const availableManualCount = manualPts.length + phaseManualSource.length;
           if(availableManualCount && !isScurveAggregateFilter()){
@@ -7375,6 +7553,9 @@
             noteEl.textContent = `ใช้จุดข้อมูลย้อนหลังที่กรอกด้วยมือ ${manualPts.length + phaseManualPts.length} จุด สำหรับ ${scopeLabel}`;
           } else {
             noteEl.textContent = '';
+          }
+          if(actualSeries.some(point=>point.x===todayOff && point.manual)){
+            noteEl.textContent += ' · จุด Actual วันนี้ในกราฟใช้ข้อมูลที่กรอกเอง';
           }
           const plannedTodayPct0 = liveWeightedPct(r=> plannedFractionAt(r, todayOff));
           const plannedToday = Math.round((plannedTodayPct0===null ? weightedAvgProgress(rows.map(r=>({ weight_factor:r.weight_factor, progress_pct: plannedFractionAt(r, todayOff) }))) : plannedTodayPct0)*100)/100;
@@ -7389,33 +7570,122 @@
             ? `* คำนวณด้วยสูตรถ่วงน้ำหนักตาม Discipline/Phase เดียวกับ "Overall Progress (Weighted)" (${escapeHtml(pkgForCalc)}${phaseForCalc!=='all' ? ' · Phase ' + escapeHtml(discLabelMap[phaseForCalc]||phaseForCalc) : ''}) — ตัวเลข "จริง ณ วันนี้" ตรงกับการ์ด KPI ด้านบนเป๊ะๆ`
             : `* คำนวณด้วยค่าเฉลี่ยถ่วงน้ำหนักด้วย Weight Factor แบบตรงๆ (ไม่ผ่านชั้น Discipline/Phase Weight) เพราะยังไม่ได้เลือก Package เจาะจง หรือกรอง Discipline ย่อย/Area/สถานะ/ค้นหาแคบกว่าระดับ Package — ตัวเลขอาจไม่ตรงกับการ์ด "Overall Progress (Weighted)" เป๊ะๆ ถ้าต้องการให้ตรงกัน ให้เลือก Package ที่ต้องการ (ไม่ใช่ "ทั้งหมด") แล้วอย่ากรอง Discipline/Area/สถานะ/ค้นหา`;
           document.getElementById('scurveInfo').innerHTML = `แผน ณ วันนี้: <b>${plannedToday.toFixed(1)}%</b> &nbsp;·&nbsp; Forecast Plan: <b style="color:#D97706;">${forecastToday.toFixed(1)}%</b> &nbsp;·&nbsp; จริง ณ วันนี้: <b>${actualToday.toFixed(1)}%</b> &nbsp;·&nbsp; ${diffHtml}<div style="font-size:11px;color:var(--muted);margin-top:4px;">${modeText}</div>`;
-          const dayToDate = (off)=> new Date(minDate.getTime() + off*86400000).toISOString().slice(0,10);
+          const dayToDate = (off)=> new Date(timelineStartUtc + off*86400000).toISOString().slice(0,10);
+          const fmtWeek = value=>value == null ? '—' : value.toFixed(2);
+          const fmtVariance = week=>{
+            if(week.actual == null || week.plan == null) return '—';
+            const variance = Math.round((week.actual - week.plan)*100)/100;
+            return `<span class="${variance >= 0 ? 'scv-pos' : 'scv-neg'}">${variance > 0 ? '+' : ''}${variance.toFixed(2)}</span>`;
+          };
+          const weeksHost = document.getElementById('schScurveWeeks');
+          weeksHost.innerHTML = `<table class="scv-table" aria-label="ข้อมูล S-Curve รายสัปดาห์">
+            <thead><tr><th scope="col">สัปดาห์</th><th scope="col">ช่วงวันที่</th><th scope="col">Plan รายสัปดาห์ %</th><th scope="col">Plan สะสม %<br><small>(Baseline)</small></th><th scope="col">Forecast สะสม %</th><th scope="col">Actual สะสม %</th><th scope="col">Actual รายสัปดาห์ %</th><th scope="col">Variance %<br><small>(Actual − Plan)</small></th></tr></thead>
+            <tbody>${weeks.map((week,index)=>`<tr data-week="${index}" class="${week.start<=todayOff && todayOff<=week.end?'cur':''}"${week.start<=todayOff && todayOff<=week.end?' aria-current="true"':''}><td>W${index+1}</td><td>${dayToDate(week.start)} → ${dayToDate(week.end)}</td><td class="num">${fmtWeek(week.planWeek)}</td><td class="num">${fmtWeek(week.plan)}</td><td class="num">${fmtWeek(week.forecast)}</td><td class="num">${fmtWeek(week.actual)}</td><td class="num">${fmtWeek(week.actualWeek)}</td><td class="num">${fmtVariance(week)}</td></tr>`).join('')}</tbody>
+          </table>`;
+          weeksHost.querySelector('tbody').addEventListener('click',event=>{
+            const tr = event.target.closest('tr[data-week]');
+            if(!tr) return;
+            const wasSelected = tr.classList.contains('sel');
+            weeksHost.querySelectorAll('tr.sel').forEach(row=>row.classList.remove('sel'));
+            const chart = chartInstances.scurve;
+            if(wasSelected){ chart?.setActiveElements([]); chart?.tooltip?.setActiveElements([], {x:0,y:0}); chart?.update(); return; }
+            tr.classList.add('sel');
+            if(!chart) return;
+            const index = Number(tr.dataset.week);
+            const active = scurveWeekItems(chart, index).map(({datasetIndex,index})=>({datasetIndex,index}));
+            chart.setActiveElements(active);
+            chart.tooltip?.setActiveElements(active, {x:0,y:0});
+            chart.update();
+          });
+          // Hovering anywhere inside a week shows every series of that week in one tooltip.
+          function scurveWeekItems(chart, weekIndex){
+            const week = chart.$scurveWeeks?.[weekIndex];
+            if(!week) return [];
+            const items = [];
+            chart.data.datasets.forEach((dataset,datasetIndex)=>{
+              const meta = chart.getDatasetMeta(datasetIndex);
+              if(meta.hidden || !chart.isDatasetVisible(datasetIndex)) return;
+              let index = -1;
+              if(dataset.type === 'bar') index = weekIndex;
+              else if(datasetIndex === 2){
+                dataset.data.forEach((point,i)=>{ if(point.x >= week.start && point.x <= week.end) index = i; });
+              } else index = dataset.data.findIndex(point=>point.x === week.end);
+              if(index < 0 || dataset.data[index]?.y == null || !meta.data[index]) return;
+              items.push({ element:meta.data[index], datasetIndex, index });
+            });
+            return items;
+          }
+          if(typeof Chart !== 'undefined' && !Chart.Interaction.modes.scurveWeek){
+            Chart.Interaction.modes.scurveWeek = (chart, event)=>{
+              const weeksList = chart.$scurveWeeks;
+              const position = Chart.helpers.getRelativePosition(event, chart);
+              const area = chart.chartArea;
+              if(!weeksList?.length || position.x < area.left || position.x > area.right || position.y < area.top || position.y > area.bottom) return [];
+              const value = chart.scales.x.getValueForPixel(position.x);
+              let weekIndex = weeksList.findIndex(week=>value <= week.end + 0.5);
+              if(weekIndex < 0) weekIndex = weeksList.length - 1;
+              return chart.$scurveWeekItems(chart, weekIndex);
+            };
+          }
+          const currentRow = weeksHost.querySelector('tr.cur');
+          if(currentRow) weeksHost.scrollTop = Math.max(0, currentRow.offsetTop - weeksHost.clientHeight/2);
           destroyChart('scurve');
           chartInstances.scurve = new Chart(document.getElementById('chartSCurve'), {
             type: 'line',
             data: {
               datasets: [
-                { label:'แผน (Planned)', data: plannedSeries, borderColor:'#94A3B8', borderDash:[6,4], backgroundColor:'transparent', pointRadius:0, tension:0.15, borderWidth:2 },
-                { label:'Forecast Plan', data: forecastSeries, borderColor:'#F59E0B', backgroundColor:'transparent', pointRadius:0, tension:0.15, borderWidth:2.5 },
-                { label:'จริง (Actual)', data: actualSeries, borderColor:'#7C3AED', backgroundColor:'rgba(124,58,237,.12)', fill:true, pointRadius: actualSeries.map(p=>p.manual?5:2.5), pointBackgroundColor: actualSeries.map(p=>p.manual?'#DC2626':'#7C3AED'), tension:0.15, borderWidth:2.5 }
+                { label:'แผน (Planned)', data: plannedSeries, yAxisID:'y', borderColor:'#94A3B8', borderDash:[6,4], backgroundColor:'transparent', pointRadius:0, tension:0.15, borderWidth:2 },
+                { label:'Forecast Plan', data: forecastSeries, yAxisID:'y', borderColor:'#F59E0B', backgroundColor:'transparent', pointRadius:0, tension:0.15, borderWidth:2.5 },
+                { label:'จริง (Actual)', data: actualSeries, yAxisID:'y', borderColor:'#7C3AED', backgroundColor:'rgba(124,58,237,.12)', fill:true, pointRadius: actualSeries.map(p=>p.manual?5:2.5), pointBackgroundColor: actualSeries.map(p=>p.manual?'#DC2626':'#7C3AED'), tension:0.15, borderWidth:2.5 },
+                { type:'bar', label:'Plan รายสัปดาห์', data:weeks.map(w=>({x:w.end,y:w.planWeek,weekStart:w.start})), yAxisID:'yWeekly', order:2, backgroundColor:'rgba(37,99,235,.25)', maxBarThickness:22 },
+                { type:'bar', label:'Actual รายสัปดาห์', data:weeks.map(w=>({x:w.end,y:w.actualWeek,weekStart:w.start})), yAxisID:'yWeekly', order:2, backgroundColor:'rgba(124,58,237,.45)', maxBarThickness:22 }
               ]
             },
             options: {
               responsive:true, maintainAspectRatio:false,
               scales: {
-                x: { type:'linear', min:0, max:totalDays, ticks:{ callback:(v)=> dayToDate(v) } },
-                y: { min:0, max:100, ticks:{ callback:(v)=> v+'%' } }
+                x: { type:'linear', min:offsets[0], max:offsets[offsets.length-1], offset:true, ticks:{ callback:(v)=> dayToDate(v) } },
+                y: { min:0, max:100, title:{display:true,text:'สะสม %'}, ticks:{ callback:(v)=> v+'%' } },
+                yWeekly: { type:'linear', position:'right', beginAtZero:true, grid:{drawOnChartArea:false}, title:{display:true,text:'รายสัปดาห์ %'}, ticks:{callback:v=>v+'%'} }
               },
+              interaction:{ mode:'scurveWeek', intersect:false },
               plugins: {
                 legend:{ position:'top' },
                 tooltip:{ callbacks:{
-                  title:(items)=> items.length ? dayToDate(items[0].parsed.x) : '',
-                  label:(ctx)=> ctx.dataset.label + ': ' + ctx.parsed.y.toFixed(1) + '%'
+                  title:(items)=>{
+                    if(!items.length) return '';
+                    const x = items[0].parsed.x;
+                    const weekIndex = weeks.findIndex(week=>x >= week.start && x <= week.end);
+                    if(weekIndex < 0) return dayToDate(x);
+                    const week = weeks[weekIndex];
+                    return `W${weekIndex+1} : ${dayToDate(week.start)} → ${dayToDate(week.end)}`;
+                  },
+                  label:(ctx)=>{
+                    if(ctx.parsed.y == null) return null;
+                    const text = ctx.dataset.label + ': ' + ctx.parsed.y.toFixed(2) + '%';
+                    if(ctx.datasetIndex !== 2) return text;
+                    const week = weeks.find(item=>ctx.parsed.x >= item.start && ctx.parsed.x <= item.end);
+                    const extras = [];
+                    if(week && ctx.parsed.x !== week.end) extras.push('ข้อมูล ณ ' + dayToDate(ctx.parsed.x));
+                    if(ctx.raw?.manual) extras.push('กรอกเอง');
+                    return extras.length ? `${text} (${extras.join(' · ')})` : text;
+                  },
+                  footer:(items)=>{
+                    if(!items.length) return '';
+                    const x = items[0].parsed.x;
+                    const week = weeks.find(item=>x >= item.start && x <= item.end);
+                    if(!week) return '';
+                    if(week.actual == null) return 'Actual: ยังไม่มีข้อมูลในสัปดาห์นี้';
+                    const variance = Math.round((week.actual - week.plan)*100)/100;
+                    return `Variance (Actual − Plan): ${variance > 0 ? '+' : ''}${variance.toFixed(2)}%`;
+                  }
                 }},
                 datalabels:{ display:false }
               }
             }
           });
+          chartInstances.scurve.$scurveWeeks = weeks;
+          chartInstances.scurve.$scurveWeekItems = scurveWeekItems;
         }
 
         let tvSortKey = 'task_code';
@@ -8081,7 +8351,7 @@
             if(schFilters.area!=='all' && r.area!==schFilters.area) return false;
             if(schFilters.statusSet.size < ALL_STATUS_OPTS.length){
               const rowIsDelayed = isRowDelayed(r);
-              const matches = schFilters.statusSet.has(r.status_code) || (schFilters.statusSet.has('Delay') && rowIsDelayed);
+              const matches = schFilters.statusSet.has(r.status_code) || (schFilters.statusSet.has('Delay') && rowIsDelayed) || (schFilters.statusSet.has('Late Start') && isRowLateStart(r));
               if(!matches) return false;
             }
             if(schFilters.q){
@@ -8151,11 +8421,31 @@
           </div>`;
         }
 
-        function groupHeaderRow(key, label, count, pct, collapsed, isSub){
+        function groupSummaryBarHtml(rows, label, pct){
+            let start = '', end = '';
+            rows.forEach(r=>{
+              const d = effectivePlanDates(r, schPlanMode);
+              const s = d.start || d.end || r.start_date || r.end_date;
+              const e = d.end || d.start || r.end_date || r.start_date;
+              if(s && (!start || s < start)) start = s;
+              if(e && (!end || e > end)) end = e;
+            });
+            if(!start || !end) return '';
+            const sx = dayOffset(start)*pxPerDay;
+            const ex = sx + Math.max(4, (dayOffset(end)-dayOffset(start))*pxPerDay);
+            const days = dayOffset(end) - dayOffset(start) + 1;
+            const title = escapeHtml(`${label}\n${start} → ${end} (${days} วัน)\nProgress ${pct}%`);
+            const doneW = (ex - sx) * Math.max(0, Math.min(100, pct)) / 100;
+            const dateLeft = Math.min(ex + 8, timelineWidth - 150);
+            return `<div class="gantt-summary-bar" style="left:${sx}px;width:${ex-sx}px;" title="${title}"><span class="gantt-summary-done" style="width:${doneW}px;"></span></div>`
+              + `<div class="gantt-summary-dates" style="left:${Math.max(0,dateLeft)}px;">${escapeHtml(start)} → ${escapeHtml(end)}</div>`;
+          }
+        function groupHeaderRow(key, label, count, pct, collapsed, isSub, rows){
             const cls = 'gantt-label grp' + (isSub?' sub':'') + (collapsed?' collapsed':'');
             const rowCls = 'gantt-row grp' + (isSub?' sub':'');
+            const summary = collapsed && rows ? groupSummaryBarHtml(rows, label, pct) : '';
             dataRowsHtml += `<div class="${cls}" data-grpkey="${escapeHtml(key)}" style="height:${GROUP_ROW_H}px;"><span class="car">▾</span><span>${escapeHtml(label)} (${count}) — ${pct}%</span></div>`;
-            timelineRowsHtml += `<div class="${rowCls}" style="height:${GROUP_ROW_H}px;width:${timelineWidth}px;">${todaySegHtml}</div>`;
+            timelineRowsHtml += `<div class="${rowCls}" style="height:${GROUP_ROW_H}px;width:${timelineWidth}px;">${summary}${todaySegHtml}</div>`;
             curY += GROUP_ROW_H;
           }
           function taskRow(r){
@@ -8241,13 +8531,13 @@
           groups.forEach(g=>{
             const gPct = Math.round(weightedAvgProgress(g.rows)*10)/10;
             const collapsed = schCollapsed.has(g.key);
-            if(schFilters.groupBy1 !== 'none') groupHeaderRow(g.key, g.label, g.rows.length, gPct, collapsed, false);
+            if(schFilters.groupBy1 !== 'none') groupHeaderRow(g.key, g.label, g.rows.length, gPct, collapsed, false, g.rows);
             if(collapsed && schFilters.groupBy1 !== 'none') return;
             if(g.children){
               g.children.forEach(child=>{
                 const cPct = Math.round(weightedAvgProgress(child.rows)*10)/10;
                 const cCollapsed = schCollapsed.has(child.key);
-                groupHeaderRow(child.key, child.label, child.rows.length, cPct, cCollapsed, true);
+                groupHeaderRow(child.key, child.label, child.rows.length, cPct, cCollapsed, true, child.rows);
                 if(cCollapsed) return;
                 child.rows.forEach(r=>taskRow(r));
               });
@@ -8734,6 +9024,7 @@
         document.getElementById('schAddTaskBtn').addEventListener('click', ()=> openAddTaskModal());
         document.getElementById('schWbsWeightBtn').addEventListener('click', ()=> openWbsWeightsModal());
         document.getElementById('schPhaseWeightBtn').addEventListener('click', ()=> openPhaseWeightsModal());
+        document.getElementById('schManDayWeightBtn').addEventListener('click', ()=> openManDayWeightsModal());
         document.getElementById('schPkg').addEventListener('change', (e)=>{ schFilters.pkg = e.target.value; renderGantt(); });
         document.getElementById('schDisc').addEventListener('change', (e)=>{ schFilters.disc = e.target.value; renderGantt(); });
         document.getElementById('schWbsDisc').addEventListener('change', (e)=>{ schFilters.wbsDisc = e.target.value; renderGantt(); });

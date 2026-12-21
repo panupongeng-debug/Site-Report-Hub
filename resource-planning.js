@@ -82,6 +82,36 @@
     return totals;
   }
 
+  function calculateManDaysByTask(assignments, resources, activities, mode='plan'){
+    const resourceById = new Map(resources.map(resource=>[String(resource.id),resource]));
+    const activityByCode = new Map(activities.map(activity=>[String(activity.task_code || '').trim(),activity]));
+    const personUnits = new Set(['person','persons','people','man','men','worker','workers','labor','labour','คน']);
+    const totals = new Map();
+    assignments.forEach(assignment=>{
+      if(String(assignment.status || '').toLowerCase()==='cancelled') return;
+      const code = String(assignment.task_code || '').trim();
+      const activity = activityByCode.get(code);
+      const unit = String(resourceById.get(String(assignment.resource_id))?.unit || '').trim().toLowerCase();
+      if(!activity || !personUnits.has(unit) || !assignment.start_date || !assignment.end_date) return;
+      const planStart = activity.start_date || activity.forecast_start_date || '';
+      const planEnd = activity.end_date || activity.forecast_end_date || '';
+      const hasForecast = mode==='forecast' && (activity.forecast_start_date || activity.forecast_end_date);
+      const selectedStart = hasForecast ? (activity.forecast_start_date || activity.start_date || '') : planStart;
+      const selectedEnd = hasForecast ? (activity.forecast_end_date || activity.end_date || '') : planEnd;
+      const shift = hasForecast && planStart && selectedStart ? toDay(selectedStart)-toDay(planStart) : 0;
+      let start = toDay(assignment.start_date)+shift;
+      let end = toDay(assignment.end_date)+shift;
+      if(!Number.isFinite(start) || !Number.isFinite(end)) return;
+      if(selectedStart) start = Math.max(start,toDay(selectedStart));
+      if(selectedEnd) end = Math.min(end,toDay(selectedEnd));
+      if(end < start) return;
+      const quantity = numberValue(assignment.planned_qty);
+      if(quantity <= 0) return;
+      totals.set(code,(totals.get(code)||0)+(end-start+1)*quantity);
+    });
+    return totals;
+  }
+
   function buildOverloadTimeline(value, rangeStart, rangeEnd){
     const start = value.week.start > rangeStart ? value.week.start : rangeStart;
     const end = value.week.end < rangeEnd ? value.week.end : rangeEnd;
@@ -1093,7 +1123,7 @@
     loadData();
   }
 
-  const api = {datesBetween,buildDailyLoad,summarizeByWeek,sumResourceDays,buildOverloadTimeline,detectTaskDates,linkedAssignmentDateUpdates,parseResourceImportRows,parseAssignmentImportRows,resolveAssignmentImportIds,splitDailyQuantities,planAssignmentSplit,createRenderer};
+  const api = {datesBetween,buildDailyLoad,summarizeByWeek,sumResourceDays,calculateManDaysByTask,buildOverloadTimeline,detectTaskDates,linkedAssignmentDateUpdates,parseResourceImportRows,parseAssignmentImportRows,resolveAssignmentImportIds,splitDailyQuantities,planAssignmentSplit,createRenderer};
   root.ResourcePlanning = api;
   if(typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

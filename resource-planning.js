@@ -67,6 +67,21 @@
     };
   }
 
+  function sumResourceDays(assignments, rangeStart, rangeEnd){
+    const totals = new Map();
+    assignments.forEach(item=>{
+      if(item.status === 'Cancelled' || !item.start_date || !item.end_date) return;
+      const qty = numberValue(item.planned_qty);
+      const entry = totals.get(String(item.resource_id)) || {total:0, inRange:0};
+      entry.total += datesBetween(item.start_date, item.end_date).length * qty;
+      const start = item.start_date > rangeStart ? item.start_date : rangeStart;
+      const end = item.end_date < rangeEnd ? item.end_date : rangeEnd;
+      entry.inRange += datesBetween(start, end).length * qty;
+      totals.set(String(item.resource_id), entry);
+    });
+    return totals;
+  }
+
   function buildOverloadTimeline(value, rangeStart, rangeEnd){
     const start = value.week.start > rangeStart ? value.week.start : rangeStart;
     const end = value.week.end < rangeEnd ? value.week.end : rangeEnd;
@@ -325,7 +340,7 @@
     .rp-out-range td{background:#FAFAF7;color:var(--muted)}
     .rp-assignment-filter{display:block;max-width:180px;margin-top:3px;padding:3px 4px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--ink);font:11px var(--body)}
     .rp-type{display:inline-block;padding:2px 6px;border-radius:10px;background:#EEF2FF;color:#3730A3;font-size:10px;font-weight:700}.rp-status{font-size:10px;font-weight:700;color:var(--amber-deep)}.rp-inactive{opacity:.5}
-    .rp-matrix>thead>tr>th:first-child,.rp-matrix>tbody>tr>td:first-child{position:sticky;left:0;background:#fff;z-index:2;min-width:180px}.rp-util{min-width:86px;text-align:center!important;border-left:1px solid #EEF1F4}.rp-util.good{background:#F0FDF4;color:#166534}.rp-util.near{background:#FFFBEB;color:#92400E}.rp-util.over{background:#FEF2F2;color:#B91C1C;font-weight:800}.rp-util small{display:block;font-size:9px;color:inherit;opacity:.78}
+    .rp-matrix>thead>tr>th:first-child,.rp-matrix>tbody>tr>td:first-child{position:sticky;left:0;background:#fff;z-index:2;min-width:180px}.rp-util{min-width:86px;text-align:center!important;border-left:1px solid #EEF1F4}.rp-util.good{background:#F0FDF4;color:#166534}.rp-util.near{background:#FFFBEB;color:#92400E}.rp-util.over{background:#FEF2F2;color:#B91C1C;font-weight:800}.rp-util small{display:block;font-size:9px;color:inherit;opacity:.78}.rp-mandays{min-width:110px;text-align:right!important;background:#F8FAFC;font-family:var(--mono)}.rp-mandays small{display:block;font-size:9px;color:var(--muted);font-family:var(--body);font-weight:400}
     .rp-overload-trigger{display:block;width:100%;padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:help}
     .rp-overload-popup{position:fixed;inset:auto;margin:0;box-sizing:border-box;width:460px;max-width:calc(100% - 16px);max-height:min(360px,var(--rp-popup-space,calc(100vh - 16px)));overflow:auto;overscroll-behavior:contain;padding:12px;border:1px solid #FCA5A5;border-radius:8px;box-shadow:0 6px 20px #0F172A26;background:#fff;color:var(--ink);font:12px/1.45 var(--body);text-align:left;white-space:normal;overflow-wrap:anywhere}
     .rp-overload-popup h4{margin:0;color:#B91C1C;font-size:13px}.rp-overload-day{display:flex;justify-content:space-between;gap:8px;margin-top:8px;padding-top:6px;border-top:1px solid #FEE2E2}.rp-overload-popup ul{margin:3px 0 0;padding-inline-start:18px}.rp-overload-popup.calm{border-color:#CBD5E1}.rp-overload-popup.calm h4{color:var(--charcoal)}.rp-overload-popup.calm .rp-overload-day{border-top-color:#E2E8F0}.rp-overload-popup li+li{margin-top:3px}
@@ -471,8 +486,13 @@
       if(!summary.rows.length) return '<div class="rp-empty">ยังไม่มี Resource — เพิ่ม Resource ก่อนเริ่มวางแผน</div>';
       const taskCodes = new Map(tasks.filter(task=>task.task_code).map(task=>[task.task_code.trim(),task.task_code]));
       const header = summary.weeks.map(week=>`<th class="rp-util">${esc(week.label)}<small>${esc(week.end.slice(5))}</small></th>`).join('');
-      const body = summary.rows.map(({resource,values},rowIndex)=>`
+      const resourceDays = sumResourceDays(assignments, rangeStart, rangeEnd);
+      const body = summary.rows.map(({resource,values},rowIndex)=>{
+        const days = resourceDays.get(String(resource.id)) || {total:0, inRange:0};
+        const dayUnit = /^(person|man|คน)/i.test(resource.unit || '') ? 'Man-day' : `${resource.unit || 'Unit'}-day`;
+        return `
         <tr><td><b>${esc(resource.name)}</b><br><span class="rp-type">${esc(resource.resource_type)}</span> ${esc(resource.unit)} · Cap ${fmt(resource.capacity)}</td>
+          <td class="rp-mandays" title="${esc(`${dayUnit} สะสมทั้งโครงการ ${fmt(days.total)} · ช่วงที่เลือก ${fmt(days.inRange)}`)}"><b>${fmt(days.total)}</b> <span class="rp-type">${esc(dayUnit)}</span><small>ช่วงที่เลือก ${fmt(days.inRange)}</small></td>
           ${values.map((value,weekIndex)=>{
             const ratio = value.capacity > 0 ? value.peak / value.capacity : 0;
             const label = `${fmt(value.peak)} / ${fmt(value.capacity)}<small>${Math.round(ratio*100)}%</small>`;
@@ -481,8 +501,9 @@
             const ariaLabel = `${value.overloaded ? 'ดูงานที่เกิน Capacity' : 'ดูงานตามแผน'}: ${resource.name} (${value.week.start} ถึง ${value.week.end}) — ${fmt(value.peak)} / ${fmt(value.capacity)}`;
             return `<td class="rp-util ${status}" data-resource-id="${esc(resource.id)}"><button type="button" class="rp-overload-trigger" aria-controls="${popupId}" aria-expanded="false" aria-label="${esc(ariaLabel)}">${label}</button>${renderOverloadPopup(popupId,resource,value,taskCodes)}</td>`;
           }).join('')}
-        </tr>`).join('');
-      return `<table class="rp-table rp-matrix"><thead><tr><th>Resource</th>${header}</tr></thead><tbody>${body}</tbody></table>`;
+        </tr>`;
+      }).join('');
+      return `<table class="rp-table rp-matrix"><thead><tr><th>Resource</th><th class="rp-mandays" title="จำนวน × วัน ของทุก Assignment (ยกเว้น Cancelled) ตลอดทั้งโครงการ">Man-day สะสม<small>ทั้งโครงการ</small></th>${header}</tr></thead><tbody>${body}</tbody></table>`;
     }
     function renderOverloadGantt(value){
       const {days, rows} = buildOverloadTimeline(value,rangeStart,rangeEnd);
@@ -1072,7 +1093,7 @@
     loadData();
   }
 
-  const api = {datesBetween,buildDailyLoad,summarizeByWeek,buildOverloadTimeline,detectTaskDates,linkedAssignmentDateUpdates,parseResourceImportRows,parseAssignmentImportRows,resolveAssignmentImportIds,splitDailyQuantities,planAssignmentSplit,createRenderer};
+  const api = {datesBetween,buildDailyLoad,summarizeByWeek,sumResourceDays,buildOverloadTimeline,detectTaskDates,linkedAssignmentDateUpdates,parseResourceImportRows,parseAssignmentImportRows,resolveAssignmentImportIds,splitDailyQuantities,planAssignmentSplit,createRenderer};
   root.ResourcePlanning = api;
   if(typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

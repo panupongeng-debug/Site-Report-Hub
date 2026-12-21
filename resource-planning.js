@@ -140,6 +140,48 @@
     return {days:dates.map(date=>({date,overloaded:overloadDates.has(date),quantity:totals.get(date) || 0})), rows:[...rows.values()]};
   }
 
+  function buildResourceTimesheet(resource, assignments, rangeStart, rangeEnd){
+    const resourceId = String(resource.id);
+    const own = assignments.filter(item=>String(item.resource_id)===resourceId && item.status !== 'Cancelled' && item.start_date && item.end_date);
+    if(!rangeStart || !rangeEnd){
+      rangeStart = own.reduce((min,item)=>!min || item.start_date < min ? item.start_date : min,'');
+      rangeEnd = own.reduce((max,item)=>!max || item.end_date > max ? item.end_date : max,'');
+    }
+    const dates = datesBetween(rangeStart, rangeEnd);
+    const capacity = numberValue(resource.capacity);
+    const rows = new Map();
+    const totals = new Map(dates.map(date=>[date,0]));
+    own.forEach(item=>{
+      const start = item.start_date > rangeStart ? item.start_date : rangeStart;
+      const end = item.end_date < rangeEnd ? item.end_date : rangeEnd;
+      const active = datesBetween(start, end);
+      if(!active.length) return;
+      const code = String(item.task_code || '').trim();
+      const key = code ? 'task:' + code : 'assignment:' + item.id;
+      const name = item.activity_name || code || '-';
+      const row = rows.get(key) || {key, taskCode:code, assignmentId:code ? '' : String(item.id), label:code && code !== name ? `${name} (${code})` : name, firstDate:start, qtyByDate:new Map(), total:0};
+      rows.set(key,row);
+      if(start < row.firstDate) row.firstDate = start;
+      const qty = numberValue(item.planned_qty);
+      active.forEach(date=>{
+        row.qtyByDate.set(date,(row.qtyByDate.get(date) || 0) + qty);
+        totals.set(date,totals.get(date) + qty);
+        row.total += qty;
+      });
+    });
+    const days = dates.map(date=>{
+      const quantity = totals.get(date);
+      return {date, quantity, spare:capacity > 0 ? capacity - quantity : null, over:capacity > 0 && quantity > capacity + 1e-9};
+    });
+    return {
+      rangeStart, rangeEnd, capacity, days,
+      rows:[...rows.values()].sort((a,b)=>a.firstDate.localeCompare(b.firstDate) || a.label.localeCompare(b.label)),
+      totalManDays:days.reduce((sum,day)=>sum + day.quantity,0),
+      peak:days.reduce((max,day)=>Math.max(max,day.quantity),0),
+      overDays:days.filter(day=>day.over).length
+    };
+  }
+
   function detectTaskDates(task){
     const read = (...keys) => keys.map(key => task[key]).find(value => value != null && value !== '') || '';
     return {
@@ -386,6 +428,29 @@
     .rp-table .rp-overload-gantt .rp-gantt-total.over{background:#FEE2E2;color:#B91C1C}
     .rp-gantt-edit{padding:0;border:0;background:none;color:#1E40AF;font:inherit;font-weight:700;text-align:left;cursor:pointer}.rp-gantt-edit:hover{text-decoration:underline}
     .rp-dialog.rp-dialog-wide{width:min(780px,calc(100vw - 28px))}
+    .rp-timesheet-open{padding:0;border:0;background:none;color:#1E40AF;font:inherit;text-align:left;cursor:pointer}.rp-timesheet-open:hover b{text-decoration:underline}.rp-timesheet-open:focus-visible{outline:2px solid currentColor;outline-offset:2px}.rp-timesheet-icon{font-size:11px}
+    .rp-dialog.rp-dialog-timesheet{width:min(1280px,calc(100vw - 28px))}
+    .rp-ts-scroll{overflow:auto;max-height:62vh;border:1px solid #EEF1F4;border-radius:8px}
+    .rp-table.rp-timesheet{border-collapse:separate;border-spacing:0}
+    .rp-table.rp-timesheet th,.rp-table.rp-timesheet td{padding:4px 5px;text-align:center;font-size:11px;border-left:1px solid #F1F5F9;background:#fff}
+    .rp-table.rp-timesheet thead th{position:sticky;top:0;z-index:3;background:#F8FAFC;font:700 11px var(--mono);line-height:1.2}
+    .rp-table.rp-timesheet thead th small{display:block;font:400 9px var(--body);color:var(--muted)}
+    .rp-table.rp-timesheet th:first-child{position:sticky;left:0;z-index:2;min-width:220px;max-width:320px;white-space:normal;text-align:left;font-family:var(--body)}
+    .rp-table.rp-timesheet tbody th,.rp-table.rp-timesheet tfoot th{top:auto;color:var(--ink);text-transform:none;letter-spacing:normal;font-size:11.5px}
+    .rp-table.rp-timesheet tfoot th,.rp-table.rp-timesheet tfoot td{height:28px;box-sizing:border-box;white-space:nowrap}
+    .rp-table.rp-timesheet thead th:first-child{z-index:4}
+    .rp-table.rp-timesheet .rp-ts-sum{min-width:58px;background:#F8FAFC;font-family:var(--mono);font-weight:700;text-align:right}
+    .rp-table.rp-timesheet td.wkend,.rp-table.rp-timesheet th.wkend{background:#F8FAFC}
+    .rp-table.rp-timesheet thead th.over{background:#FEE2E2;color:#B91C1C}
+    .rp-ts-qty{display:inline-block;min-width:22px;padding:1px 3px;border-radius:4px;background:#2563EB;color:#fff;font:700 10.5px var(--mono)}
+    .rp-table.rp-timesheet tfoot th,.rp-table.rp-timesheet tfoot td{position:sticky;background:#F1F5F9;font-family:var(--mono);font-weight:700}
+    .rp-table.rp-timesheet tfoot .rp-ts-total th,.rp-table.rp-timesheet tfoot .rp-ts-total td{bottom:28px;border-top:2px solid #CBD5E1}
+    .rp-table.rp-timesheet tfoot .rp-ts-spare th,.rp-table.rp-timesheet tfoot .rp-ts-spare td{bottom:0}
+    .rp-table.rp-timesheet tfoot tr:only-child th,.rp-table.rp-timesheet tfoot tr:only-child td{bottom:0}
+    .rp-table.rp-timesheet tfoot th{z-index:3;font-family:var(--body)}
+    .rp-table.rp-timesheet tfoot .rp-ts-total td.over{background:#FEE2E2;color:#B91C1C}
+    .rp-table.rp-timesheet tfoot td.pos,.rp-ts-pos{color:#166534}.rp-table.rp-timesheet tfoot td.neg,.rp-ts-neg{color:#B91C1C}.rp-table.rp-timesheet tfoot td.neg{background:#FEE2E2}.rp-table.rp-timesheet tfoot td.zero{color:var(--muted)}
+    .rp-ts-alert{color:#B91C1C;font-weight:700}
     .rp-daily-fill{display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-bottom:10px}
     .rp-daily-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;max-height:46vh;overflow-y:auto;overflow-x:hidden;padding:2px}
     .rp-daily-grid>b{font-size:10.5px;color:var(--muted);text-align:center;position:sticky;top:0;background:#fff}
@@ -498,7 +563,7 @@
           <div class="rp-kpi"><b>฿${fmt(plannedCost)}</b><span>Estimated Resource Cost</span></div>
         </div>
         <div class="rp-card">
-          <div class="rp-card-head"><h3>Weekly Capacity — Peak per Day</h3><span class="rp-note">ชี้หรือคลิกช่องเพื่อดูงาน · แดง = เกิน Capacity · เหลือง = ใช้ตั้งแต่ 80%</span></div>
+          <div class="rp-card-head"><h3>Weekly Capacity — Peak per Day</h3><span class="rp-note">คลิกชื่อ Resource เพื่อดู Timesheet รายวัน · ชี้หรือคลิกช่องเพื่อดูงาน · แดง = เกิน Capacity · เหลือง = ใช้ตั้งแต่ 80%</span></div>
           <div class="rp-scroll">${renderMatrix(summary)}</div>
         </div>
         <div class="rp-card">
@@ -521,7 +586,7 @@
         const days = resourceDays.get(String(resource.id)) || {total:0, inRange:0};
         const dayUnit = /^(person|man|คน)/i.test(resource.unit || '') ? 'Man-day' : `${resource.unit || 'Unit'}-day`;
         return `
-        <tr><td><b>${esc(resource.name)}</b><br><span class="rp-type">${esc(resource.resource_type)}</span> ${esc(resource.unit)} · Cap ${fmt(resource.capacity)}</td>
+        <tr><td><button type="button" class="rp-timesheet-open" data-resource-id="${esc(resource.id)}" title="เปิด Timesheet กำลังพลรายวัน" aria-label="${esc('เปิด Timesheet กำลังพลรายวัน: ' + resource.name)}"><b>${esc(resource.name)}</b> <span class="rp-timesheet-icon" aria-hidden="true">📅</span></button><br><span class="rp-type">${esc(resource.resource_type)}</span> ${esc(resource.unit)} · Cap ${fmt(resource.capacity)}</td>
           <td class="rp-mandays" title="${esc(`${dayUnit} สะสมทั้งโครงการ ${fmt(days.total)} · ช่วงที่เลือก ${fmt(days.inRange)}`)}"><b>${fmt(days.total)}</b> <span class="rp-type">${esc(dayUnit)}</span><small>ช่วงที่เลือก ${fmt(days.inRange)}</small></td>
           ${values.map((value,weekIndex)=>{
             const ratio = value.capacity > 0 ? value.peak / value.capacity : 0;
@@ -758,13 +823,70 @@
       container.querySelectorAll('.rp-delete-resource').forEach(button=>button.addEventListener('click',()=>deleteRecord('resource_planning_resources', button.dataset.id, 'ลบ Resource นี้?')));
       container.querySelectorAll('.rp-edit-assignment').forEach(button=>button.addEventListener('click',()=>editAssignment(button.dataset.id)));
       container.querySelectorAll('.rp-delete-assignment').forEach(button=>button.addEventListener('click',()=>deleteRecord('resource_planning_assignments', button.dataset.id, 'ลบ Assignment นี้?')));
+      container.querySelectorAll('.rp-timesheet-open').forEach(button=>button.addEventListener('click',()=>openTimesheetDialog(button.dataset.resourceId,'range')));
+    }
+    function openTimesheetDialog(resourceId, scope){
+      const resource = resources.find(row=>String(row.id)===String(resourceId));
+      if(!resource){ showToast('ไม่พบ Resource',true); return; }
+      const sheet = scope === 'all' ? buildResourceTimesheet(resource, assignments) : buildResourceTimesheet(resource, assignments, rangeStart, rangeEnd);
+      const unit = resource.unit || '';
+      const thaiDay = ['อา','จ','อ','พ','พฤ','ศ','ส'];
+      const monthFmt = new Intl.DateTimeFormat('th-TH',{month:'short',timeZone:'UTC'});
+      const scopeSelect = `<div class="rp-field"><label for="rpTsScope">ช่วงเวลา</label><select id="rpTsScope"><option value="range"${scope==='all'?'':' selected'}>ช่วงที่เลือก (${esc(rangeStart)} → ${esc(rangeEnd)})</option><option value="all"${scope==='all'?' selected':''}>ทั้งโครงการ</option></select></div>`;
+      let body;
+      if(!sheet.days.length || !sheet.rows.length){
+        body = '<div class="rp-empty">ไม่มี Activity ที่ใช้ Resource นี้ในช่วงเวลาที่เลือก</div>';
+      }else if(sheet.days.length > 400){
+        body = `<div class="rp-empty">ช่วงเวลายาว ${sheet.days.length} วัน (เกิน 400 วัน) — กรุณาเลือกช่วงที่สั้นลงบน Dashboard</div>`;
+      }else{
+        const dayClass = day => {
+          const weekday = new Date(day.date + 'T00:00:00Z').getUTCDay();
+          return [weekday === 0 || weekday === 6 ? 'wkend' : '', day.over ? 'over' : ''].filter(Boolean).join(' ');
+        };
+        const cls = day => { const c = dayClass(day); return c ? ` class="${c}"` : ''; };
+        const head = sheet.days.map((day,index)=>{
+          const date = new Date(day.date + 'T00:00:00Z');
+          const showMonth = index === 0 || day.date.slice(8) === '01';
+          return `<th scope="col"${cls(day)} title="${esc(day.date)}"><time datetime="${day.date}">${showMonth ? `<small>${esc(monthFmt.format(date))}</small>` : '<small>&nbsp;</small>'}${day.date.slice(8)}<small>${thaiDay[date.getUTCDay()]}</small></time></th>`;
+        }).join('');
+        const rows = sheet.rows.map(row=>{
+          const label = viewOnly ? esc(row.label) : `<button type="button" class="rp-gantt-edit" data-task-code="${esc(row.taskCode)}" data-assignment-id="${esc(row.assignmentId)}" title="ปรับจำนวนคนรายวันของ Activity นี้">✎ ${esc(row.label)}</button>`;
+          return `<tr><th scope="row">${label}</th><td class="rp-ts-sum">${fmt(row.total)}</td>${sheet.days.map(day=>{
+            const qty = row.qtyByDate.get(day.date);
+            return `<td${cls(day)}>${qty ? `<span class="rp-ts-qty">${fmt(qty)}</span>` : ''}</td>`;
+          }).join('')}</tr>`;
+        }).join('');
+        const totalRow = sheet.days.map(day=>`<td${cls(day)} title="${esc(`${day.date}: ${fmt(day.quantity)} / ${fmt(sheet.capacity)} ${unit}`)}">${day.quantity ? fmt(day.quantity) : '0'}</td>`).join('');
+        const spareRow = sheet.capacity > 0 ? `<tr class="rp-ts-spare"><th scope="row">เหลือ (+) / เกิน (−) เทียบ Cap ${fmt(sheet.capacity)}</th><td class="rp-ts-sum"></td>${sheet.days.map(day=>{
+          const spare = day.spare;
+          const state = spare < -1e-9 ? 'neg' : spare > 1e-9 ? 'pos' : 'zero';
+          return `<td class="${state}${dayClass(day) ? ' ' + dayClass(day) : ''}">${spare > 1e-9 ? '+' : ''}${fmt(spare)}</td>`;
+        }).join('')}</tr>` : '';
+        body = `<div class="rp-ts-scroll"><table class="rp-table rp-timesheet">
+          <thead><tr><th scope="col">Activity (${sheet.rows.length})</th><th scope="col" class="rp-ts-sum">รวม<small>${esc(unit)}-day</small></th>${head}</tr></thead>
+          <tbody>${rows}</tbody>
+          <tfoot><tr class="rp-ts-total"><th scope="row">Man Power รวม/วัน</th><td class="rp-ts-sum">${fmt(sheet.totalManDays)}</td>${totalRow}</tr>${spareRow}</tfoot>
+        </table></div>`;
+      }
+      const stats = sheet.days.length ? `${esc(sheet.rangeStart)} → ${esc(sheet.rangeEnd)} · ${sheet.days.length} วัน · ${sheet.rows.length} Activities · Peak ${fmt(sheet.peak)} / Cap ${fmt(sheet.capacity)} ${esc(unit)} · รวม ${fmt(sheet.totalManDays)} ${esc(unit)}-day · <span class="${sheet.overDays ? 'rp-ts-alert' : ''}">เกิน Capacity ${sheet.overDays} วัน</span>` : '';
+      const dialog = openDialog('Timesheet กำลังพล — ' + resource.name, `
+        <div class="rp-form">
+          <div class="rp-daily-fill">${scopeSelect}<div class="rp-note" style="margin:0 0 6px">${stats}</div></div>
+          ${body}
+          <div class="rp-note">ตัวเลข = จำนวน ${esc(unit)} ตามแผนของแต่ละ Activity ต่อวัน (ไม่รวม Cancelled) · แถวล่าง: <b class="rp-ts-pos">+ เหลือ</b> เพิ่มคนให้งานอื่นได้ · <b class="rp-ts-neg">− เกิน</b> ต้องลดหรือเลื่อนงาน${viewOnly ? '' : ' · คลิกชื่อ Activity เพื่อปรับจำนวนรายวัน'}</div>
+        </div>`);
+      dialog.classList.add('rp-dialog-timesheet');
+      dialog.querySelector('#rpTsScope').addEventListener('change',event=>openTimesheetDialog(resource.id,event.target.value));
+      dialog.querySelectorAll('.rp-timesheet .rp-gantt-edit').forEach(button=>button.addEventListener('click',()=>{
+        openDailyQuantityDialog(resource.id, button.dataset.taskCode, button.dataset.assignmentId, ()=>openTimesheetDialog(resource.id, scope));
+      }));
     }
     function editAssignment(id){
       const record = assignments.find(row=>String(row.id)===id);
       if(!record){ showToast('ไม่พบ Assignment ที่ต้องการแก้ไข',true); return; }
       openAssignmentDialog(record);
     }
-    function openDailyQuantityDialog(resourceId, taskCode, assignmentId){
+    function openDailyQuantityDialog(resourceId, taskCode, assignmentId, afterClose){
       const resource = resources.find(row=>String(row.id)===String(resourceId));
       const group = assignments.filter(item=>String(item.resource_id)===String(resourceId) && item.status !== 'Cancelled' &&
         (taskCode ? String(item.task_code || '').trim() === taskCode : String(item.id) === String(assignmentId)));
@@ -835,13 +957,16 @@
         inputs.forEach(input=>{ if(input.dataset.date >= from && input.dataset.date <= to) input.value = numberValue(qty) > 0 ? qty : ''; });
         refresh();
       });
-      dialog.querySelector('[data-close]').addEventListener('click',closeDialog);
+      const returnBack = () => { if(afterClose) afterClose(); };
+      dialog.querySelector('[data-close]').addEventListener('click',()=>{ closeDialog(); returnBack(); });
+      dialog.querySelector('.rp-dialog-close').addEventListener('click',returnBack);
+      dialog.addEventListener('cancel',returnBack);
       dialog.querySelector('form').addEventListener('submit',async event=>{
         event.preventDefault();
         if(inputs.some(input=>input.value !== '' && !(Number(input.value) >= 0))){ showFormError('จำนวนต้องไม่ติดลบ'); return; }
         const segments = splitDailyQuantities(readDays());
         const plan = planAssignmentSplit(sorted, segments, template);
-        if(!plan.updates.length && !plan.inserts.length && !plan.deletes.length){ closeDialog(); showToast('ไม่มีการเปลี่ยนแปลง'); return; }
+        if(!plan.updates.length && !plan.inserts.length && !plan.deletes.length){ closeDialog(); showToast('ไม่มีการเปลี่ยนแปลง'); returnBack(); return; }
         if(!window.confirm(`บันทึกจำนวนรายวัน: ${title}\nได้ ${segments.length} Assignment\n\nแก้ไข ${plan.updates.length} · เพิ่ม ${plan.inserts.length} · ลบ ${plan.deletes.length}\n\nดำเนินการตอนนี้?`)) return;
         const submit = event.currentTarget.querySelector('[type="submit"]');
         submit.disabled = true;
@@ -852,10 +977,12 @@
           closeDialog();
           showToast(`บันทึกแล้ว — ${segments.length} Assignment`);
           await loadData();
+                    returnBack();
         }catch(error){
           closeDialog();
           showToast('บันทึกไม่สำเร็จ (บางรายการอาจถูกบันทึกไปแล้ว — โหลดข้อมูลใหม่แล้ว): ' + error.message,true);
           await loadData();
+                    returnBack();
         }
       });
       refresh();
@@ -1123,7 +1250,7 @@
     loadData();
   }
 
-  const api = {datesBetween,buildDailyLoad,summarizeByWeek,sumResourceDays,calculateManDaysByTask,buildOverloadTimeline,detectTaskDates,linkedAssignmentDateUpdates,parseResourceImportRows,parseAssignmentImportRows,resolveAssignmentImportIds,splitDailyQuantities,planAssignmentSplit,createRenderer};
+  const api = {datesBetween,buildDailyLoad,summarizeByWeek,sumResourceDays,calculateManDaysByTask,buildOverloadTimeline,buildResourceTimesheet,detectTaskDates,linkedAssignmentDateUpdates,parseResourceImportRows,parseAssignmentImportRows,resolveAssignmentImportIds,splitDailyQuantities,planAssignmentSplit,createRenderer};
   root.ResourcePlanning = api;
   if(typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

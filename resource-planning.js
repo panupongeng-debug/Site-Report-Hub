@@ -189,12 +189,12 @@
           <div class="rp-scroll">${renderMatrix(summary)}</div>
         </div>
         <div class="rp-card">
-          <div class="rp-card-head"><h3>Assignments (${visibleAssignments.length})</h3></div>
-          <div class="rp-scroll">${renderAssignments(visibleAssignments)}</div>
-        </div>
-        <div class="rp-card">
           <div class="rp-card-head"><h3>Resource Master (${resources.length})</h3></div>
           <div class="rp-scroll">${renderResources()}</div>
+        </div>
+        <div class="rp-card">
+          <div class="rp-card-head"><h3>Assignments (${visibleAssignments.length})</h3></div>
+          <div class="rp-scroll">${renderAssignments(visibleAssignments)}</div>
         </div>
       `;
       bindEvents();

@@ -2,6 +2,7 @@
   'use strict';
 
   const DAY_MS = 86400000;
+  const TS_COL_KEY = 'rp-timesheet-activity-width', TS_COL_MIN = 140, TS_COL_MAX = 720, TS_COL_DEFAULT = 260;
   const toDay = iso => Math.floor(Date.UTC(Number(iso.slice(0,4)), Number(iso.slice(5,7)) - 1, Number(iso.slice(8,10))) / DAY_MS);
   const toIso = day => new Date(day * DAY_MS).toISOString().slice(0,10);
   const addDays = (iso, amount) => toIso(toDay(iso) + amount);
@@ -465,11 +466,17 @@
     .rp-table.rp-timesheet th,.rp-table.rp-timesheet td{padding:4px 5px;text-align:center;font-size:11px;border-left:1px solid #F1F5F9;background:#fff}
     .rp-table.rp-timesheet thead th{position:sticky;top:0;z-index:3;background:#F8FAFC;font:700 11px var(--mono);line-height:1.2}
     .rp-table.rp-timesheet thead th small{display:block;font:400 9px var(--body);color:var(--muted)}
-    .rp-table.rp-timesheet th:first-child{position:sticky;left:0;z-index:2;min-width:220px;max-width:320px;white-space:normal;text-align:left;font-family:var(--body)}
+    .rp-table.rp-timesheet th:first-child{position:sticky;left:0;z-index:2;border-left:0;box-shadow:-1px 0 0 #fff;width:var(--rp-ts-col,260px);min-width:var(--rp-ts-col,260px);max-width:var(--rp-ts-col,260px);white-space:normal;overflow-wrap:anywhere;text-align:left;font-family:var(--body)}
+    .rp-table.rp-timesheet tfoot th:first-child{white-space:nowrap}
+    .rp-ts-flabel{display:block;max-width:calc(var(--rp-ts-col,260px) - 12px);overflow:hidden;text-overflow:ellipsis}
+    .rp-ts-resizer{position:absolute;top:0;right:-3px;bottom:0;width:7px;cursor:col-resize;touch-action:none;z-index:1}
+    .rp-ts-resizer::after{content:'';position:absolute;top:20%;bottom:20%;left:3px;width:2px;border-radius:1px;background:#CBD5E1}
+    .rp-ts-resizer:hover::after,.rp-ts-resizer.active::after,.rp-ts-resizer:focus-visible::after{top:0;bottom:0;background:#2563EB}.rp-ts-resizer:focus-visible{outline:none}
     .rp-table.rp-timesheet tbody th,.rp-table.rp-timesheet tfoot th{top:auto;color:var(--ink);text-transform:none;letter-spacing:normal;font-size:11.5px}
     .rp-table.rp-timesheet tfoot th,.rp-table.rp-timesheet tfoot td{height:28px;box-sizing:border-box;white-space:nowrap}
-    .rp-table.rp-timesheet thead th:first-child{z-index:4}
-    .rp-table.rp-timesheet .rp-ts-sum{min-width:58px;background:#F8FAFC;font-family:var(--mono);font-weight:700;text-align:right}
+    .rp-table.rp-timesheet thead th:first-child{z-index:5}
+    .rp-table.rp-timesheet .rp-ts-sum{position:sticky;left:var(--rp-ts-sum-left,var(--rp-ts-col,260px));z-index:2;width:72px;min-width:72px;background:#F8FAFC;font-family:var(--mono);font-weight:700;text-align:right;box-shadow:inset -2px 0 0 #E2E8F0}
+    .rp-table.rp-timesheet thead .rp-ts-sum{z-index:4}.rp-table.rp-timesheet tfoot .rp-ts-sum{z-index:3;background:#F1F5F9}
     .rp-table.rp-timesheet td.wkend,.rp-table.rp-timesheet th.wkend{background:#F8FAFC}
     .rp-table.rp-timesheet td.holwork{box-shadow:inset 0 -2px 0 #F59E0B}.rp-table.rp-timesheet th.wkend{color:#94A3B8}
     .rp-hol-note{color:#B45309 !important}.rp-ts-sum small.rp-hol-note,.rp-mandays small.rp-hol-note{display:block;font-size:9.5px}
@@ -913,15 +920,15 @@
           }).join('')}</tr>`;
         }).join('');
         const totalRow = sheet.days.map(day=>`<td${cls(day)} title="${esc(`${dayTitle(day)}: ${fmt(day.quantity)} / ${fmt(sheet.capacity)} ${unit}`)}">${day.quantity ? fmt(day.quantity) : '0'}</td>`).join('');
-        const spareRow = sheet.capacity > 0 ? `<tr class="rp-ts-spare"><th scope="row">เหลือ (+) / เกิน (−) เทียบ Cap ${fmt(sheet.capacity)}</th><td class="rp-ts-sum"></td>${sheet.days.map(day=>{
+        const spareRow = sheet.capacity > 0 ? `<tr class="rp-ts-spare"><th scope="row" title="เหลือ (+) / เกิน (−) เทียบ Cap ${fmt(sheet.capacity)}"><span class="rp-ts-flabel">เหลือ (+) / เกิน (−) เทียบ Cap ${fmt(sheet.capacity)}</span></th><td class="rp-ts-sum"></td>${sheet.days.map(day=>{
           const spare = day.spare;
           const state = spare < -1e-9 ? 'neg' : spare > 1e-9 ? 'pos' : 'zero';
           return `<td class="${state}${dayClass(day) ? ' ' + dayClass(day) : ''}">${spare > 1e-9 ? '+' : ''}${fmt(spare)}</td>`;
         }).join('')}</tr>` : '';
-        body = `<div class="rp-ts-scroll"><table class="rp-table rp-timesheet">
-          <thead><tr><th scope="col">Activity (${sheet.rows.length})</th><th scope="col" class="rp-ts-sum">รวม<small>${esc(unit)}-day</small></th>${head}</tr></thead>
+        body = `<div class="rp-ts-scroll"><table class="rp-table rp-timesheet" style="--rp-ts-col:${timesheetColWidth()}px">
+          <thead><tr><th scope="col">Activity (${sheet.rows.length})<span class="rp-ts-resizer" role="separator" aria-orientation="vertical" aria-label="ปรับความกว้างคอลัมน์ Activity" aria-valuemin="${TS_COL_MIN}" aria-valuemax="${TS_COL_MAX}" aria-valuenow="${timesheetColWidth()}" tabindex="0" title="ลากเพื่อปรับความกว้าง · ดับเบิลคลิกเพื่อคืนค่าเดิม"></span></th><th scope="col" class="rp-ts-sum">รวม<small>${esc(unit)}-day</small></th>${head}</tr></thead>
           <tbody>${rows}</tbody>
-          <tfoot><tr class="rp-ts-total"><th scope="row">Man Power รวม/วัน</th><td class="rp-ts-sum">${fmt(sheet.totalManDays)}${splitSmall(sheet.totalManDays, sheet.holidayManDays)}</td>${totalRow}</tr>${spareRow}</tfoot>
+          <tfoot><tr class="rp-ts-total"><th scope="row"><span class="rp-ts-flabel">Man Power รวม/วัน</span></th><td class="rp-ts-sum">${fmt(sheet.totalManDays)}${splitSmall(sheet.totalManDays, sheet.holidayManDays)}</td>${totalRow}</tr>${spareRow}</tfoot>
         </table></div>`;
       }
       const holidayStats = workCal ? ` · <span title="Man-day ที่ตกในวันทำงานตามปฏิทิน">วันทำงาน ${fmt(sheet.workManDays)}</span> · <span class="${sheet.holidayManDays ? 'rp-hol-note' : ''}" title="Man-day ที่ตกในวันหยุด (ประจำสัปดาห์ + วันหยุดพิเศษ) — ${sheet.holidayDaysWithLoad} วัน">วันหยุด ${fmt(sheet.holidayManDays)} (${sheet.holidayDaysWithLoad} วัน)</span>` : '';
@@ -934,9 +941,55 @@
         </div>`);
       dialog.classList.add('rp-dialog-timesheet');
       dialog.querySelector('#rpTsScope').addEventListener('change',event=>openTimesheetDialog(resource.id,event.target.value));
+      bindTimesheetResizer(dialog);
       dialog.querySelectorAll('.rp-timesheet .rp-gantt-edit').forEach(button=>button.addEventListener('click',()=>{
         openDailyQuantityDialog(resource.id, button.dataset.taskCode, button.dataset.assignmentId, ()=>openTimesheetDialog(resource.id, scope));
       }));
+    }
+    function timesheetColWidth(){
+      let stored = NaN;
+      try{ stored = Number(localStorage.getItem(TS_COL_KEY)); }catch(error){}
+      return Number.isFinite(stored) && stored >= TS_COL_MIN && stored <= TS_COL_MAX ? Math.round(stored) : TS_COL_DEFAULT;
+    }
+    function bindTimesheetResizer(dialog){
+      const table = dialog.querySelector('.rp-timesheet');
+      const handle = table && table.querySelector('.rp-ts-resizer');
+      if(!handle) return;
+      const apply = (width, persist) => {
+        const value = Math.round(Math.min(TS_COL_MAX, Math.max(TS_COL_MIN, width)));
+        table.style.setProperty('--rp-ts-col', value + 'px');
+        syncSumLeft();
+        handle.setAttribute('aria-valuenow', String(value));
+        if(persist){ try{ localStorage.setItem(TS_COL_KEY, String(value)); }catch(error){} }
+        return value;
+      };
+      const syncSumLeft = () => table.style.setProperty('--rp-ts-sum-left', table.querySelector('thead th').getBoundingClientRect().width + 'px');
+      syncSumLeft();
+      handle.addEventListener('pointerdown',event=>{
+        event.preventDefault();
+        const startX = event.clientX, startWidth = Number(handle.getAttribute('aria-valuenow'));
+        handle.setPointerCapture(event.pointerId);
+        handle.classList.add('active');
+        const move = e => apply(startWidth + e.clientX - startX, false);
+        const end = e => {
+          apply(startWidth + e.clientX - startX, true);
+          handle.classList.remove('active');
+          handle.removeEventListener('pointermove', move);
+          handle.removeEventListener('pointerup', end);
+          handle.removeEventListener('pointercancel', end);
+        };
+        handle.addEventListener('pointermove', move);
+        handle.addEventListener('pointerup', end);
+        handle.addEventListener('pointercancel', end);
+      });
+      handle.addEventListener('dblclick',()=>apply(TS_COL_DEFAULT, true));
+      handle.addEventListener('keydown',event=>{
+        const step = event.shiftKey ? 50 : 20;
+        const current = Number(handle.getAttribute('aria-valuenow'));
+        if(event.key === 'ArrowLeft'){ event.preventDefault(); apply(current - step, true); }
+        else if(event.key === 'ArrowRight'){ event.preventDefault(); apply(current + step, true); }
+        else if(event.key === 'Home'){ event.preventDefault(); apply(TS_COL_DEFAULT, true); }
+      });
     }
     function editAssignment(id){
       const record = assignments.find(row=>String(row.id)===id);

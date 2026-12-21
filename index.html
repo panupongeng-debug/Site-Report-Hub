@@ -1000,7 +1000,7 @@
 <script src="engineering-document-v2.js"></script>
 <script src="ms-project-gantt.js"></script>
 <script src="project-scurve.js"></script>
-<script src="resource-planning.js?v=20261221-8"></script>
+<script src="resource-planning.js?v=20261221-9"></script>
 <script>
   // Safety Finding — รูปที่อัพโหลดไว้ก่อนหน้า (คอลัมน์ photo_urls เดิม) ให้ถือว่าอยู่ในหมวด Open Picture
   // ใช้เฉพาะกรณีที่ยังไม่มีข้อมูลใน photo_urls_open / photo_urls_close (เรคคอร์ดเก่าที่ยังไม่เคยแก้ไข)
@@ -1956,7 +1956,8 @@
           escapeHtml,
           showToast,
           viewOnly:viewOnlyModeActive,
-          xlsx:window.XLSX
+          xlsx:window.XLSX,
+          openLinkedActivity:editActivityCode=>switchModule('dash_schedule',{editActivityCode})
         });
       }
     },
@@ -5774,7 +5775,7 @@
     },
     {
       id:'dash_schedule', label:'Project Schedule (Gantt)', icon:'📅', table:'project_schedule_activities',
-      async render(container){
+      async render(container, {editActivityCode} = {}){
         container.innerHTML = '<div class="dash-empty">กำลังโหลดข้อมูล...</div>';
         let data;
         try{
@@ -7003,7 +7004,7 @@
           }
         }
 
-        function openAddTaskModal(editRow=null){
+        function openAddTaskModal(editRow=null, keepActivityId=false){
           const isEditing = !!editRow;
           const modal = document.getElementById('modalContent');
           const packageOpts = packages.map(p=>`<option value="${escapeHtml(p)}">`).join('');
@@ -7015,7 +7016,7 @@
           modal.innerHTML = `
             <div class="modal-head"><h2>${isEditing?'✏️ แก้ไข Activity':'➕ เพิ่ม Activity ใหม่'}</h2><button class="modal-close" id="modalCloseBtn">&times;</button></div>
             <div class="form-grid">
-              <div class="list-row"><label style="flex:0 0 140px;font-size:12.5px;color:var(--muted);">Activity ID *</label><input type="text" id="natCode" value="${escapeHtml(editRow?.task_code||'')}" placeholder="เช่น CON.PKG1.SPL.C.0030" style="flex:1 1 auto;min-width:0;"></div>
+              <div class="list-row"><label style="flex:0 0 140px;font-size:12.5px;color:var(--muted);">Activity ID *</label><input type="text" id="natCode" value="${escapeHtml(editRow?.task_code||'')}" placeholder="เช่น CON.PKG1.SPL.C.0030" style="flex:1 1 auto;min-width:0;"${keepActivityId?' readonly title="คง Activity ID เดิมเพื่อรักษาการเชื่อมโยงกับ Assignments"':''}></div>
               <div class="list-row"><label style="flex:0 0 140px;font-size:12.5px;color:var(--muted);">ชื่องาน *</label><input type="text" id="natName" value="${escapeHtml(editRow?.task_name||'')}" placeholder="ชื่อกิจกรรม" style="flex:1 1 auto;min-width:0;"></div>
               <div class="list-row"><label style="flex:0 0 140px;font-size:12.5px;color:var(--muted);">Package</label><input type="text" id="natPkg" list="natPkgList" value="${escapeHtml(editRow?.package||'')}" placeholder="PKG1 / PKG2 / PKG3 ..." style="flex:1 1 auto;min-width:0;"><datalist id="natPkgList">${packageOpts}</datalist></div>
               <div class="list-row"><label style="flex:0 0 140px;font-size:12.5px;color:var(--muted);">Phase</label><input type="text" id="natDisc" list="natDiscList" value="${escapeHtml(editRow?.discipline||'')}" placeholder="เช่น CON / PRO / ASB" style="flex:1 1 auto;min-width:0;"><datalist id="natDiscList">${discOpts}</datalist></div>
@@ -7035,7 +7036,8 @@
           document.getElementById('modalBg').classList.add('show');
           document.getElementById('modalCloseBtn').addEventListener('click', closeModal);
           document.getElementById('natCancelBtn').addEventListener('click', closeModal);
-          document.getElementById('natSaveBtn').addEventListener('click', ()=> isEditing ? submitEditTask(editRow) : submitNewTask());
+          document.getElementById('natSaveBtn').addEventListener('click', ()=> isEditing ? submitEditTask(editRow, keepActivityId) : submitNewTask());
+          if(keepActivityId) document.getElementById('natName').focus();
         }
 
         async function submitNewTask(){
@@ -7085,8 +7087,8 @@
           }
         }
 
-        async function submitEditTask(editRow){
-          const code = document.getElementById('natCode').value.trim();
+        async function submitEditTask(editRow, keepActivityId){
+          const code = keepActivityId ? editRow.task_code : document.getElementById('natCode').value.trim();
           const name = document.getElementById('natName').value.trim();
           const btn = document.getElementById('natSaveBtn');
           const origText = btn.textContent;
@@ -8706,6 +8708,11 @@
           else codes.forEach(c=>schExpandedSub.add(c));
           renderGantt();
         });
+        if(editActivityCode && !viewOnlyModeActive && activeModule.id==='dash_schedule'){
+          const row = data.find(item=>item.task_code===editActivityCode);
+          if(row) openAddTaskModal(row,true);
+          else showToast('ไม่พบ Activity ที่ต้องการแก้ไข: ' + editActivityCode,true);
+        }
       }
     },
     {
@@ -12794,7 +12801,7 @@
       if(window.innerWidth <= 760) setSidebarCollapsed(true);
     }));
   }
-  async function switchModule(id){
+  async function switchModule(id, renderOptions){
     if(typeof vpDirtyCheckFn === 'function' && vpDirtyCheckFn()){
       const choice = await vpAskSaveDiscardCancel();
       if(choice === 'cancel') return;
@@ -12815,7 +12822,7 @@
       $('#panel-dashboard').hidden = false;
       $('.main').classList.add('wide');
       $('#statRow').innerHTML = '';
-      await dash.render($('#dashboardContent'));
+      await dash.render($('#dashboardContent'), renderOptions);
       return;
     }
     if(custom){

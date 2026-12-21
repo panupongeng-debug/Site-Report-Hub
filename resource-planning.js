@@ -254,6 +254,7 @@
     .rp-overload-trigger{display:block;width:100%;padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:help}
     .rp-overload-popup{position:fixed;inset:auto;margin:0;width:min(340px,calc(100vw - 16px));max-height:min(360px,var(--rp-popup-space,calc(100vh - 16px)));overflow:auto;overscroll-behavior:contain;padding:12px;border:1px solid #FCA5A5;border-radius:8px;box-shadow:0 6px 20px #0F172A26;background:#fff;color:var(--ink);font:12px/1.45 var(--body);text-align:left;white-space:normal;overflow-wrap:anywhere}
     .rp-overload-popup h4{margin:0;color:#B91C1C;font-size:13px}.rp-overload-day{display:flex;justify-content:space-between;gap:8px;margin-top:8px;padding-top:6px;border-top:1px solid #FEE2E2}.rp-overload-popup ul{margin:3px 0 0;padding-inline-start:18px}.rp-overload-popup li+li{margin-top:3px}
+    .rp-overload-action{padding:0;border:0;background:none;color:#1E40AF;font:inherit;text-decoration:underline;cursor:pointer}.rp-overload-action+.rp-overload-action{margin-inline-start:8px}
     .rp-empty{padding:20px;text-align:center;color:var(--muted);font-size:13px}.rp-toolbar{margin-bottom:14px;padding:10px;background:#fff;border:1px solid var(--line);border-radius:9px}.rp-field{display:flex;flex-direction:column;gap:4px}.rp-field label{font-size:10.5px;color:var(--muted);font-weight:700}.rp-field input,.rp-field select,.rp-field textarea{border:1px solid var(--line);border-radius:6px;padding:7px 8px;font:12.5px var(--body);background:#fff;color:var(--ink)}.rp-field textarea{resize:vertical;min-height:64px}
     .rp-import-note{margin:-4px 0 14px;padding:8px 10px;border:1px solid #DBEAFE;border-radius:8px;background:#EFF6FF;color:#1E40AF;font-size:11px}
     .rp-dialog{border:0;border-radius:12px;padding:0;width:min(620px,calc(100vw - 28px));box-shadow:0 20px 60px rgba(15,23,42,.3)}.rp-dialog::backdrop{background:rgba(15,23,42,.5)}.rp-dialog-head{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}.rp-dialog-head h3{margin:0;font-size:15px}.rp-dialog-close{border:0;background:none;font-size:20px;cursor:pointer;color:var(--muted)}.rp-form{padding:16px}.rp-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.rp-form-grid .full{grid-column:1/-1}.rp-form-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.rp-form-error{display:none;margin:0 0 12px;padding:8px 10px;background:#FEF2F2;color:var(--danger);border-radius:6px;font-size:12px}.rp-form-error.show{display:block}.rp-note{font-size:11px;color:var(--muted);margin-top:7px}.rp-card-head .rp-note{margin-top:0}
@@ -275,7 +276,7 @@
 
   function createRenderer(options){
     installCss();
-    const {baseUrl, headers, container, fetchAllRows, escapeHtml, showToast, viewOnly, xlsx} = options;
+    const {baseUrl, headers, container, fetchAllRows, escapeHtml, showToast, viewOnly, xlsx, openLinkedActivity} = options;
     const esc = value => escapeHtml(value == null ? '' : String(value));
     let resources = [], assignments = [], tasks = [];
     let rangeStart = mondayOf(todayIso()), rangeEnd = addDays(rangeStart, 27);
@@ -318,7 +319,10 @@
       }
       try{
         tasks = await fetchAllRows(url('project_schedule_activities') + '?select=*&order=sort_order.asc');
-      }catch(_error){ tasks = []; }
+      }catch(error){
+        tasks = [];
+        showToast('โหลด Activities ไม่สำเร็จ: ' + error.message,true);
+      }
       render();
     }
     function render(){
@@ -369,6 +373,7 @@
     }
     function renderMatrix(summary){
       if(!summary.rows.length) return '<div class="rp-empty">ยังไม่มี Resource — เพิ่ม Resource ก่อนเริ่มวางแผน</div>';
+      const taskCodes = new Map(tasks.filter(task=>task.task_code).map(task=>[task.task_code.trim(),task.task_code]));
       const header = summary.weeks.map(week=>`<th class="rp-util">${esc(week.label)}<small>${esc(week.end.slice(5))}</small></th>`).join('');
       const body = summary.rows.map(({resource,values},rowIndex)=>`
         <tr><td><b>${esc(resource.name)}</b><br><span class="rp-type">${esc(resource.resource_type)}</span> ${esc(resource.unit)} · Cap ${fmt(resource.capacity)}</td>
@@ -377,21 +382,26 @@
             const label = `${fmt(value.peak)} / ${fmt(value.capacity)}<small>${Math.round(ratio*100)}%</small>`;
             if(!value.overloaded) return `<td class="rp-util ${ratio >= .8 ? 'near' : 'good'}">${label}</td>`;
             const popupId = `rpOverload-${rowIndex}-${weekIndex}`;
-            return `<td class="rp-util over"><button type="button" class="rp-overload-trigger" aria-controls="${popupId}" aria-expanded="false" aria-label="${esc(`ดูงานที่เกิน Capacity: ${resource.name} (${value.week.start} ถึง ${value.week.end}) — ${fmt(value.peak)} / ${fmt(value.capacity)}`)}">${label}</button>${renderOverloadPopup(popupId,resource,value)}</td>`;
+            return `<td class="rp-util over"><button type="button" class="rp-overload-trigger" aria-controls="${popupId}" aria-expanded="false" aria-label="${esc(`ดูงานที่เกิน Capacity: ${resource.name} (${value.week.start} ถึง ${value.week.end}) — ${fmt(value.peak)} / ${fmt(value.capacity)}`)}">${label}</button>${renderOverloadPopup(popupId,resource,value,taskCodes)}</td>`;
           }).join('')}
         </tr>`).join('');
       return `<table class="rp-table rp-matrix"><thead><tr><th>Resource</th>${header}</tr></thead><tbody>${body}</tbody></table>`;
     }
-    function renderOverloadPopup(id,resource,value){
+    function renderOverloadPopup(id,resource,value,taskCodes){
       const unit = esc(resource.unit);
       return `<div id="${id}" class="rp-overload-popup" popover="auto" tabindex="0" role="region" aria-label="งานตามแผนในวันที่เกิน Capacity">
         <h4>${esc(resource.name)} — งานตามแผนในวันที่เกิน Capacity</h4>
+        ${viewOnly?'':'<div class="rp-note">กดที่จำนวนเพื่อแก้ไข Assignment</div>'}
         ${value.overloadDays.map(day=>`
           <div class="rp-overload-day"><b><time datetime="${esc(day.date)}">${esc(day.date)}</time></b><span>${fmt(day.quantity)} / ${fmt(value.capacity)} ${unit}</span></div>
           <ul>${day.assignments.map(item=>{
             const activity = item.activity_name || item.task_code || '-';
             const code = item.task_code && item.task_code !== activity ? ` (${esc(item.task_code)})` : '';
-            return `<li>${esc(activity)}${code} — <b>${fmt(item.planned_qty)} ${unit}</b></li>`;
+            const quantity = `${fmt(item.planned_qty)} ${resource.unit || ''}`.trim();
+            const linkedCode = item.task_code && taskCodes.get(item.task_code.trim());
+            const editAssignment = viewOnly ? `<b>${esc(quantity)}</b>` : `<button type="button" class="rp-overload-action" data-assignment-id="${esc(item.id)}" aria-label="${esc(`${quantity} — แก้ไข Assignment: ${activity}`)}" title="แก้ไข Assignment"><b>${esc(quantity)}</b></button>`;
+            const editActivity = viewOnly || !openLinkedActivity || !linkedCode ? '' : ` <button type="button" class="rp-overload-action" data-task-code="${esc(linkedCode)}" aria-label="${esc(`แก้ไข Activity: ${linkedCode}`)}">แก้ไข Activity</button>`;
+            return `<li>${esc(activity)}${code} — ${editAssignment}${editActivity}</li>`;
           }).join('')}</ul>`).join('')}
       </div>`;
     }
@@ -418,6 +428,18 @@
           popup.style.top = (placeBelow ? anchor.bottom : anchor.top - popup.offsetHeight)+'px';
         };
         popup.addEventListener('beforetoggle',event=>trigger.setAttribute('aria-expanded',String(event.newState==='open')));
+        popup.addEventListener('click',async event=>{
+          const button = event.target.closest('.rp-overload-action');
+          if(!button) return;
+          close();
+          trigger.focus({preventScroll:true});
+          if(button.dataset.taskCode){
+            try{ await openLinkedActivity(button.dataset.taskCode); }
+            catch(error){ showToast('เปิด Activity ไม่สำเร็จ: ' + error.message,true); }
+          }else{
+            editAssignment(button.dataset.assignmentId);
+          }
+        });
         cell.addEventListener('pointerenter',event=>{ if(event.pointerType==='mouse') open(); });
         cell.addEventListener('pointerleave',()=>{ if(!cell.contains(document.activeElement)) close(); });
         cell.addEventListener('focusout',event=>{
@@ -426,6 +448,7 @@
         cell.addEventListener('keydown',event=>{
           if(event.key==='Escape' && popup.matches(':popover-open')){
             event.preventDefault();
+            if(popup.contains(document.activeElement)) trigger.focus({preventScroll:true});
             close();
           }
         });
@@ -501,8 +524,13 @@
       if(syncDates) syncDates.addEventListener('click',()=>syncAssignmentDates(syncDates, document.getElementById('rpSyncDateMode').value));
       container.querySelectorAll('.rp-edit-resource').forEach(button=>button.addEventListener('click',()=>openResourceDialog(resources.find(row=>String(row.id)===button.dataset.id))));
       container.querySelectorAll('.rp-delete-resource').forEach(button=>button.addEventListener('click',()=>deleteRecord('resource_planning_resources', button.dataset.id, 'ลบ Resource นี้?')));
-      container.querySelectorAll('.rp-edit-assignment').forEach(button=>button.addEventListener('click',()=>openAssignmentDialog(assignments.find(row=>String(row.id)===button.dataset.id))));
+      container.querySelectorAll('.rp-edit-assignment').forEach(button=>button.addEventListener('click',()=>editAssignment(button.dataset.id)));
       container.querySelectorAll('.rp-delete-assignment').forEach(button=>button.addEventListener('click',()=>deleteRecord('resource_planning_assignments', button.dataset.id, 'ลบ Assignment นี้?')));
+    }
+    function editAssignment(id){
+      const record = assignments.find(row=>String(row.id)===id);
+      if(!record){ showToast('ไม่พบ Assignment ที่ต้องการแก้ไข',true); return; }
+      openAssignmentDialog(record);
     }
     function closeDialog(){
       if(activeDialog){ activeDialog.close(); activeDialog.remove(); activeDialog = null; }

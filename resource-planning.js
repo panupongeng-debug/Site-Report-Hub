@@ -316,6 +316,11 @@
     .rp-sort-btn:hover,.rp-sort-btn:focus-visible{color:var(--ink);text-decoration:underline}
     .rp-sort-ind{opacity:.55;font-size:9px}
     th[aria-sort="ascending"] .rp-sort-ind,th[aria-sort="descending"] .rp-sort-ind{opacity:1;color:var(--ink)}
+    .rp-card-title{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px}
+    .rp-range-note{font-size:11.5px}
+    .rp-link-btn{all:unset;cursor:pointer;color:var(--accent,#2563EB);font-weight:600;text-decoration:underline;margin-left:4px}
+    .rp-link-btn:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+    .rp-out-range td{background:#FAFAF7;color:var(--muted)}
     .rp-assignment-filter{display:block;max-width:180px;margin-top:3px;padding:3px 4px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--ink);font:11px var(--body)}
     .rp-type{display:inline-block;padding:2px 6px;border-radius:10px;background:#EEF2FF;color:#3730A3;font-size:10px;font-weight:700}.rp-status{font-size:10px;font-weight:700;color:var(--amber-deep)}.rp-inactive{opacity:.5}
     .rp-matrix>thead>tr>th:first-child,.rp-matrix>tbody>tr>td:first-child{position:sticky;left:0;background:#fff;z-index:2;min-width:180px}.rp-util{min-width:86px;text-align:center!important;border-left:1px solid #EEF1F4}.rp-util.good{background:#F0FDF4;color:#166534}.rp-util.near{background:#FFFBEB;color:#92400E}.rp-util.over{background:#FEF2F2;color:#B91C1C;font-weight:800}.rp-util small{display:block;font-size:9px;color:inherit;opacity:.78}
@@ -369,7 +374,7 @@
     let resources = [], assignments = [], tasks = [];
     let rangeStart = mondayOf(todayIso()), rangeEnd = addDays(rangeStart, 27);
     let assignmentResourceId = '';
-    let assignmentSort = {key:'',dir:1}, assignmentSortData = [];
+    let assignmentSort = {key:'',dir:1}, assignmentSortData = [], showAllAssignments = false;
     let activeDialog = null;
 
     const url = table => baseUrl + '/rest/v1/' + table;
@@ -454,8 +459,8 @@
           <div class="rp-scroll">${renderResources()}</div>
         </div>
         <div class="rp-card">
-          <div class="rp-card-head"><h3>Assignments (<span id="rpAssignmentCount" aria-live="polite">${visibleAssignments.length}</span>)</h3>${viewOnly?'':`<div class="rp-actions"><select id="rpSyncDateMode" title="ใช้วันที่จากแผนชุดไหนของ Activity"><option value="plan">Plan</option><option value="forecast">Forecast</option></select><button class="rp-btn" id="rpSyncTaskDates" title="อัปเดต Start / End ของทุก Assignment ที่มี Task Code ให้ตรงกับ Activity ใน Project Schedule">🔗 Update Start/End ตาม Activities</button></div>`}</div>
-          <div class="rp-scroll">${renderAssignments(visibleAssignments)}</div>
+          <div class="rp-card-head"><div class="rp-card-title"><h3>Assignments (<span id="rpAssignmentCount" aria-live="polite">${visibleAssignments.length}</span>)</h3><span id="rpAssignmentRangeNote" class="rp-note rp-range-note" aria-live="polite" hidden></span></div>${viewOnly?'':`<div class="rp-actions"><select id="rpSyncDateMode" title="ใช้วันที่จากแผนชุดไหนของ Activity"><option value="plan">Plan</option><option value="forecast">Forecast</option></select><button class="rp-btn" id="rpSyncTaskDates" title="อัปเดต Start / End ของทุก Assignment ที่มี Task Code ให้ตรงกับ Activity ใน Project Schedule">🔗 Update Start/End ตาม Activities</button></div>`}</div>
+          <div class="rp-scroll">${renderAssignments(assignments.filter(item => item.status !== 'Cancelled'))}</div>
         </div>
       `;
       bindEvents();
@@ -584,7 +589,8 @@
         const activity = item.activity_name || item.task_code || '-';
         const sortData = {resource:resource.resource_code || resource.name || '',activity:item.task_code || activity,start:item.start_date || '',end:item.end_date || '',qty:Number(item.planned_qty) || 0,status:item.status || '',notes:item.notes || ''};
         const sortIndex = assignmentSortData.push(sortData) - 1;
-        return `<tr data-resource-id="${esc(item.resource_id)}" data-sort-index="${sortIndex}"><td><b>${esc(resource.name || 'Missing resource')}</b>${resource.resource_code?`<br><small>${esc(resource.resource_code)}</small>`:''}</td><td class="rp-cell-wrap">${esc(activity)}${item.task_code && item.task_code !== activity?`<br><small>${esc(item.task_code)}</small>`:''}</td><td>${esc(item.start_date)}</td><td>${esc(item.end_date)}</td><td class="num">${fmt(item.planned_qty)} ${esc(resource.unit || '')}</td><td><span class="rp-status">${esc(item.status)}</span></td><td class="rp-cell-wrap">${esc(item.notes)}</td>${viewOnly?'':`<td><div class="actions"><button class="icon-btn rp-edit-assignment" data-id="${esc(item.id)}">แก้ไข</button><button class="icon-btn rp-delete-assignment" data-id="${esc(item.id)}">ลบ</button></div></td>`}</tr>`;
+        const outRange = item.end_date < rangeStart || item.start_date > rangeEnd;
+        return `<tr data-resource-id="${esc(item.resource_id)}" data-sort-index="${sortIndex}"${outRange?' data-out-range="1" class="rp-out-range"':''}><td><b>${esc(resource.name || 'Missing resource')}</b>${resource.resource_code?`<br><small>${esc(resource.resource_code)}</small>`:''}</td><td class="rp-cell-wrap">${esc(activity)}${item.task_code && item.task_code !== activity?`<br><small>${esc(item.task_code)}</small>`:''}</td><td>${esc(item.start_date)}</td><td>${esc(item.end_date)}</td><td class="num">${fmt(item.planned_qty)} ${esc(resource.unit || '')}</td><td><span class="rp-status">${esc(item.status)}</span></td><td class="rp-cell-wrap">${esc(item.notes)}</td>${viewOnly?'':`<td><div class="actions"><button class="icon-btn rp-edit-assignment" data-id="${esc(item.id)}">แก้ไข</button><button class="icon-btn rp-delete-assignment" data-id="${esc(item.id)}">ลบ</button></div></td>`}</tr>`;
       }).join('')}<tr id="rpAssignmentsEmpty" hidden><td colspan="${viewOnly?7:8}"><div class="rp-empty"></div></td></tr></tbody></table>`;
     }
     function bindAssignmentFilter(){
@@ -592,20 +598,34 @@
       const rows = container.querySelectorAll('.rp-assignments tbody tr[data-resource-id]');
       const count = container.querySelector('#rpAssignmentCount');
       const empty = container.querySelector('#rpAssignmentsEmpty');
+      const rangeNote = container.querySelector('#rpAssignmentRangeNote');
       const applyFilter = ()=>{
         assignmentResourceId = filter.value;
-        let visibleCount = 0;
+        let visibleCount = 0, outOfRangeCount = 0;
         rows.forEach(row=>{
-          row.hidden = assignmentResourceId !== '' && row.dataset.resourceId !== assignmentResourceId;
+          const resourceMatch = assignmentResourceId === '' || row.dataset.resourceId === assignmentResourceId;
+          const outOfRange = row.dataset.outRange === '1';
+          if(resourceMatch && outOfRange) outOfRangeCount++;
+          row.hidden = !resourceMatch || (outOfRange && !showAllAssignments);
           if(!row.hidden) visibleCount++;
         });
         count.textContent = String(visibleCount);
+        rangeNote.hidden = !outOfRangeCount;
+        rangeNote.innerHTML = showAllAssignments
+          ? `รวม ${outOfRangeCount} รายการนอกช่วงวันที่ <button type="button" class="rp-link-btn" id="rpToggleAllAssignments">แสดงเฉพาะช่วงวันที่</button>`
+          : `ซ่อน ${outOfRangeCount} รายการนอกช่วงวันที่ <button type="button" class="rp-link-btn" id="rpToggleAllAssignments">แสดงทั้งหมด</button>`;
         empty.hidden = visibleCount > 0;
         if(!visibleCount) empty.querySelector('.rp-empty').textContent = assignmentResourceId
           ? 'ไม่มี Assignment ของ Resource นี้ในช่วงที่เลือก'
           : 'ไม่มี Assignment ในช่วงที่เลือก';
       };
       filter.addEventListener('change',applyFilter);
+      rangeNote.addEventListener('click',event=>{
+        if(!event.target.closest('#rpToggleAllAssignments')) return;
+        showAllAssignments = !showAllAssignments;
+        applyFilter();
+        rangeNote.querySelector('#rpToggleAllAssignments')?.focus();
+      });
       applyFilter();
       bindAssignmentSort();
     }

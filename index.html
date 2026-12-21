@@ -986,7 +986,7 @@
 <script src="engineering-document-v2.js"></script>
 <script src="ms-project-gantt.js"></script>
 <script src="project-scurve.js"></script>
-<script src="resource-planning.js"></script>
+<script src="resource-planning.js?v=20261221-2"></script>
 <script>
   // Safety Finding — รูปที่อัพโหลดไว้ก่อนหน้า (คอลัมน์ photo_urls เดิม) ให้ถือว่าอยู่ในหมวด Open Picture
   // ใช้เฉพาะกรณีที่ยังไม่มีข้อมูลใน photo_urls_open / photo_urls_close (เรคคอร์ดเก่าที่ยังไม่เคยแก้ไข)
@@ -1170,7 +1170,7 @@
       .view-only-mode .list-add-btn, .view-only-mode .kpi-addrow, .view-only-mode .btn-add,
       .view-only-mode .gantt-io-btn-add, .view-only-mode .upload-btn, .view-only-mode .copy-prev-btn,
       .view-only-mode .ed2-import,
-      .view-only-mode #schImportBtn,
+      .view-only-mode #schImportBtn, .view-only-mode #schReplaceImportBtn,
       .view-only-mode #schAddTaskBtn,
       .view-only-mode #schWbsWeightBtn, .view-only-mode #schPhaseWeightBtn, .view-only-mode #scurveManualBtn, .view-only-mode #scurvePhaseManualBtn,
       .view-only-mode #btnAddKpiCategory, .view-only-mode #btnEditPlan, .view-only-mode #btnEditThis,
@@ -1939,7 +1939,8 @@
           fetchAllRows,
           escapeHtml,
           showToast,
-          viewOnly:viewOnlyModeActive
+          viewOnly:viewOnlyModeActive,
+          xlsx:window.XLSX
         });
       }
     },
@@ -5820,7 +5821,7 @@
         let lastFiltered = [];
         const schCollapsed = new Set();
         const schExpandedSub = new Set(); // task_code ที่กำลังเปิดดู Sub Activities
-        const schFilters = { pkg:'PKG1', disc:'CON', wbsDisc:'all', area:'all', statusSet: new Set(['Not Started','In Progress','Completed','Delay']), q:'', groupBy1:'area', groupBy2:'wbs_discipline', sortBy:'task_code' };
+        const schFilters = { pkg:'all', disc:'all', wbsDisc:'all', area:'all', statusSet: new Set(['Not Started','In Progress','Completed','Delay']), q:'', groupBy1:'area', groupBy2:'wbs_discipline', sortBy:'task_code' };
         const ALL_STATUS_OPTS = ['Not Started','In Progress','Completed','Delay'];
         function isRowDelayed(r){
           if(r.status_code === 'Completed') return false;
@@ -6181,6 +6182,7 @@
               <button class="gantt-io-btn gantt-io-btn-add" id="schAddTaskBtn" type="button" title="เพิ่ม Activity (Task) ใหม่เข้าตารางงาน">➕ เพิ่ม Activity ใหม่</button>
               <button class="gantt-io-btn" id="schExportExcelBtn" type="button" title="ส่งออก Excel 1 ไฟล์: Schedule และ Sub Activities">⬇ Export Excel</button>
               <button class="gantt-io-btn" id="schImportBtn" type="button" title="นำเข้าข้อมูลจาก Excel (Schedule และ Sub Activities)">⬆ Import Excel</button>
+              <button class="gantt-io-btn" id="schReplaceImportBtn" type="button" title="ลบข้อมูล Gantt เดิมทั้งหมด แล้วนำเข้า Excel 1 ไฟล์แทน">♻️ Replace All with Excel</button>
               <input id="schImportFile" type="file" accept=".xlsx,.xls" hidden>
               <button class="gantt-io-btn" id="schWbsWeightBtn" type="button" title="แก้ % Weight ของแต่ละ Discipline หรือเพิ่ม/ลบ Discipline ที่ใช้คำนวณ Overall Progress (Weighted WBS)">⚙️ Discipline / Weight</button>
               <button class="gantt-io-btn" id="schPhaseWeightBtn" type="button" title="แก้ % Weight ของแต่ละ Phase (CON/PRO/ENG/ASB/...) หรือเพิ่ม/ลบ Phase ที่ใช้รวมเข้า Overall Progress">⚙️ Phase / Weight</button>
@@ -7648,7 +7650,100 @@
         function nullableSubNumber(value){
           return value === null || value === undefined || value === '' ? null : Number(value);
         }
-        async function handleImportFile(file){
+        function replacementDate(value, field, rowNumber){
+          if(value === null || value === undefined || value === '') return null;
+          if(value instanceof Date && !Number.isNaN(value.getTime())){
+            return [value.getFullYear(), String(value.getMonth()+1).padStart(2,'0'), String(value.getDate()).padStart(2,'0')].join('-');
+          }
+          const text = String(value).trim().slice(0,10);
+          if(!/^\d{4}-\d{2}-\d{2}$/.test(text) || Number.isNaN(Date.parse(text + 'T00:00:00Z'))){
+            throw new Error(`Schedule แถว ${rowNumber}: ${field} ต้องเป็นวันที่ YYYY-MM-DD`);
+          }
+          return text;
+        }
+        function replacementNumber(value, field, rowNumber, fallback=0, max=null){
+          const number = value === null || value === undefined || value === '' ? fallback : Number(value);
+          if(!Number.isFinite(number) || number < 0 || (max !== null && number > max)){
+            throw new Error(`Schedule แถว ${rowNumber}: ${field} ต้องเป็นตัวเลข${max===null?'ที่ไม่ติดลบ':`ระหว่าง 0-${max}`}`);
+          }
+          return number;
+        }
+        async function replaceGanttFromImport(mainObjRows, subObjRows, fileName){
+          if(!mainObjRows.length) throw new Error('ไฟล์ต้องมีชีต Schedule และอย่างน้อย 1 Activity');
+          const seenTaskCodes = new Set();
+          const mainPayload = mainObjRows.map((o,index)=>{
+            const rowNumber = index + 2;
+            const taskCode = String(o.task_code ?? '').trim();
+            const taskName = String(o.task_name ?? '').trim();
+            if(!taskCode || !taskName) throw new Error(`Schedule แถว ${rowNumber}: ต้องมี task_code และ task_name`);
+            if(seenTaskCodes.has(taskCode)) throw new Error(`Schedule มี task_code ซ้ำ: ${taskCode}`);
+            seenTaskCodes.add(taskCode);
+            const startDate = replacementDate(o.start_date,'start_date',rowNumber);
+            const endDate = replacementDate(o.end_date,'end_date',rowNumber);
+            const forecastStart = replacementDate(o.forecast_start_date,'forecast_start_date',rowNumber);
+            const forecastEnd = replacementDate(o.forecast_end_date,'forecast_end_date',rowNumber);
+            if(startDate && endDate && endDate < startDate) throw new Error(`Schedule แถว ${rowNumber}: end_date ต้องไม่น้อยกว่า start_date`);
+            if(forecastStart && forecastEnd && forecastEnd < forecastStart) throw new Error(`Schedule แถว ${rowNumber}: forecast_end_date ต้องไม่น้อยกว่า forecast_start_date`);
+            const progress = replacementNumber(o.progress_pct,'progress_pct',rowNumber,0,100);
+            const status = String(o.status_code ?? '').trim() || (progress <= 0 ? 'Not Started' : (progress >= 100 ? 'Completed' : 'In Progress'));
+            if(!['Not Started','In Progress','Completed'].includes(status)) throw new Error(`Schedule แถว ${rowNumber}: status_code ต้องเป็น Not Started, In Progress หรือ Completed`);
+            const discipline = String(o.discipline ?? '').trim() || null;
+            return {
+              task_code:taskCode,task_name:taskName,package:String(o.package ?? '').trim() || null,
+              discipline,discipline_label:discipline,wbs_discipline:String(o.wbs_discipline ?? '').trim() || null,
+              area:String(o.area ?? '').trim() || null,status_code:status,wbs_id:null,
+              weight_factor:replacementNumber(o.weight_factor,'weight_factor',rowNumber,1),
+              progress_pct:progress,start_date:startDate,end_date:endDate,
+              forecast_start_date:forecastStart,forecast_end_date:forecastEnd,
+              is_milestone:!startDate || !endDate,sort_order:index+1,updated_at:new Date().toISOString()
+            };
+          });
+
+          const subCounters = new Map();
+          const seenSubCodes = new Set();
+          const subPayload = subObjRows.map((o,index)=>{
+            const rowNumber = index + 2;
+            const taskCode = String(o.task_code ?? '').trim();
+            const name = String(o.name ?? '').trim();
+            if(!seenTaskCodes.has(taskCode)) throw new Error(`Sub Activities แถว ${rowNumber}: ไม่พบ task_code ${taskCode || '(ว่าง)'} ในชีต Schedule`);
+            if(!name) throw new Error(`Sub Activities แถว ${rowNumber}: ต้องมี name`);
+            let subCode = String(o.sub_task_code ?? '').trim();
+            if(!subCode) subCode = buildSubTaskCode(taskCode,(subCounters.get(taskCode)||0)+1);
+            if(!validSubTaskCode(subCode,taskCode)) throw new Error(`Sub Activities แถว ${rowNumber}: รูปแบบ sub_task_code ไม่ถูกต้อง`);
+            const key = taskCode + '|' + subCode;
+            if(seenSubCodes.has(key)) throw new Error(`Sub Activities มี sub_task_code ซ้ำ: ${subCode}`);
+            seenSubCodes.add(key);
+            subCounters.set(taskCode,(subCounters.get(taskCode)||0)+1);
+            return {
+              task_code:taskCode,sub_task_code:subCode,name,spec:String(o.spec ?? '').trim(),
+              weight_factor:replacementNumber(o.weight_factor,'weight_factor',rowNumber,0),
+              unit_boq:String(o.unit_boq ?? '').trim(),
+              estimate_boq:replacementNumber(o.estimate_boq,'estimate_boq',rowNumber,0),
+              actual_boq:o.actual_boq==='' || o.actual_boq==null ? null : replacementNumber(o.actual_boq,'actual_boq',rowNumber,0),
+              poc_manual:o.poc_manual==='' || o.poc_manual==null ? null : replacementNumber(o.poc_manual,'poc_manual',rowNumber,0,100),
+              sort_order:subCounters.get(taskCode),source_sheet:'Excel Import',source_row:rowNumber,updated_at:new Date().toISOString()
+            };
+          });
+
+          if(!confirm(`ยืนยันแทนที่ฐานข้อมูล Gantt ทั้งหมดด้วยไฟล์ ${fileName}?\n\nข้อมูลเดิม ${data.length} Activities และ ${subActs.length} Sub Activities จะถูกลบ และนำเข้าใหม่ ${mainPayload.length} Activities, ${subPayload.length} Sub Activities\n\nการลบนี้ย้อนกลับไม่ได้`)) return false;
+          if(!confirm('ยืนยันครั้งสุดท้าย: ต้องการลบข้อมูล Gantt เดิมทั้งหมดแล้ว Import ไฟล์นี้แทนหรือไม่?')) return false;
+
+          const request = async (table, method, payload=null, query='')=>{
+            const response = await fetch(SUPABASE_URL + '/rest/v1/' + table + query,{
+              method,headers:{...HEADERS,Prefer:'return=minimal'},
+              body:payload===null ? undefined : JSON.stringify(payload)
+            });
+            if(!response.ok) throw new Error(table + ' ' + method + ' ล้มเหลว (' + response.status + '): ' + await response.text());
+          };
+          await request('project_schedule_sub_activities','DELETE',null,'?id=not.is.null');
+          await request('project_schedule_activities','DELETE',null,'?task_code=not.is.null');
+          await request('project_schedule_activities','POST',mainPayload);
+          if(subPayload.length) await request('project_schedule_sub_activities','POST',subPayload);
+          alert(`แทนที่ข้อมูล Gantt สำเร็จ\nActivities: ${mainPayload.length}\nSub Activities: ${subPayload.length}`);
+          await switchModule('dash_schedule');
+          return true;
+        }
+        async function handleImportFile(file, replaceAll=false){
           try{
             let mainObjRows = [];
             let subObjRows = [];
@@ -7663,7 +7758,7 @@
             } else {
               if(typeof XLSX === 'undefined'){ alert('ไม่สามารถโหลดไลบรารี Excel ได้ กรุณาใช้ไฟล์ CSV แทน'); return; }
               const buf = await file.arrayBuffer();
-              const wb = XLSX.read(buf, { type:'array' });
+              const wb = XLSX.read(buf, { type:'array', cellDates:true });
               wb.SheetNames.forEach(sheetName=>{
                 const ws = wb.Sheets[sheetName];
                 const objRows = XLSX.utils.sheet_to_json(ws, { defval:'' });
@@ -7673,6 +7768,11 @@
                 if(kind === 'sub') subObjRows = subObjRows.concat(objRows);
                 else if(kind === 'main') mainObjRows = mainObjRows.concat(objRows);
               });
+            }
+
+            if(replaceAll){
+              await replaceGanttFromImport(mainObjRows,subObjRows,file.name);
+              return;
             }
 
             // ----- Activity หลัก: Weight Factor / %Progress -----
@@ -8345,11 +8445,20 @@
 
         document.getElementById('schExportExcelBtn').addEventListener('click', ()=> exportXlsxFile(lastFiltered));
         const schImportFile = document.getElementById('schImportFile');
-        document.getElementById('schImportBtn').addEventListener('click', ()=> schImportFile.click());
+        document.getElementById('schImportBtn').addEventListener('click', ()=>{
+          delete schImportFile.dataset.replaceAll;
+          schImportFile.click();
+        });
+        document.getElementById('schReplaceImportBtn').addEventListener('click', ()=>{
+          schImportFile.dataset.replaceAll = 'true';
+          schImportFile.click();
+        });
         schImportFile.addEventListener('change', async ()=>{
           const file = schImportFile.files[0];
           if(!file) return;
-          try{ await handleImportFile(file); }
+          const replaceAll = schImportFile.dataset.replaceAll === 'true';
+          delete schImportFile.dataset.replaceAll;
+          try{ await handleImportFile(file,replaceAll); }
           finally{ schImportFile.value = ''; }
         });
 
@@ -12498,11 +12607,18 @@
     return `<button class="nav-btn ${m.id===activeModule.id?'active':''}" data-id="${m.id}" title="${escapeHtml(m.label)}"><span class="ic">${m.icon}</span><span class="lbl">${escapeHtml(m.label)}</span></button>`;
   }
   function renderModuleRow(){
-    const underDevelopmentIds = new Set(['dash_schedule', 'progress_data_table', 'engdoc_status', 'msp_scurve']);
+    const underDevelopmentIds = new Set(['progress_data_table', 'engdoc_status', 'msp_scurve']);
     const dashboards = allDashboards();
+    const dashboardNavItems = dashboards.filter(m=>!underDevelopmentIds.has(m.id));
+    const scheduleIndex = dashboardNavItems.findIndex(m=>m.id==='dash_schedule');
+    const resourceIndex = dashboardNavItems.findIndex(m=>m.id==='dash_resource_planning');
+    if(scheduleIndex >= 0 && resourceIndex >= 0){
+      const [scheduleItem] = dashboardNavItems.splice(scheduleIndex,1);
+      dashboardNavItems.splice(resourceIndex < scheduleIndex ? resourceIndex + 1 : resourceIndex,0,scheduleItem);
+    }
     $('#navReports').innerHTML = MODULES.map(navBtnHtml).join('') + CUSTOM_REPORTS.map(navBtnHtml).join('');
     $('#navDatabase').innerHTML = DATABASE_REPORTS.filter(m=>!underDevelopmentIds.has(m.id)).map(navBtnHtml).join('');
-    $('#navDashboards').innerHTML = dashboards.filter(m=>!underDevelopmentIds.has(m.id)).map(navBtnHtml).join('');
+    $('#navDashboards').innerHTML = dashboardNavItems.map(navBtnHtml).join('');
     $('#navUnderDevelopment').innerHTML = dashboards.concat(DATABASE_REPORTS).filter(m=>underDevelopmentIds.has(m.id)).map(navBtnHtml).join('');
     $$('.nav-btn').forEach(btn => btn.addEventListener('click', ()=>{
       switchModule(btn.dataset.id);

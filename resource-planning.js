@@ -73,6 +73,102 @@
     };
   }
 
+  const RESOURCE_TYPES = ['Labor','Equipment','Subcontractor','Material'];
+  const ASSIGNMENT_STATUSES = ['Planned','Committed','Active','Completed','Cancelled'];
+  const normalizeHeader = value => String(value == null ? '' : value).trim().toLowerCase().replace(/[^a-z0-9ก-๙]/g,'');
+  const importValue = (row, ...headers) => {
+    const expected = new Set(headers.map(normalizeHeader));
+    const key = Object.keys(row).find(key => expected.has(normalizeHeader(key)));
+    return key === undefined ? '' : row[key];
+  };
+  const hasRowValue = row => Object.values(row).some(value => value != null && String(value).trim() !== '');
+  const importAction = value => /^(delete|remove|ลบ)$/i.test(String(value == null ? '' : value).trim()) ? 'DELETE' : 'SAVE';
+  const importBoolean = (value, fallback) => {
+    if(value === true || value === false) return value;
+    const text = String(value == null ? '' : value).trim().toLowerCase();
+    if(!text) return fallback;
+    if(['true','yes','y','1','ใช่','active'].includes(text)) return true;
+    if(['false','no','n','0','ไม่','inactive'].includes(text)) return false;
+    throw new Error('Active ต้องเป็น Yes/No, TRUE/FALSE หรือ 1/0');
+  };
+  const importDate = value => {
+    if(value instanceof Date && !Number.isNaN(value.getTime())){
+      return [value.getFullYear(), String(value.getMonth()+1).padStart(2,'0'), String(value.getDate()).padStart(2,'0')].join('-');
+    }
+    const text = String(value == null ? '' : value).trim();
+    if(!text) return '';
+    const iso = text.slice(0,10);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(iso) || Number.isNaN(toDay(iso)) || toIso(toDay(iso)) !== iso) throw new Error('วันที่ต้องอยู่ในรูปแบบ YYYY-MM-DD ที่ถูกต้อง');
+    return iso;
+  };
+  const positiveNumber = (value, field, fallback) => {
+    const raw = value === '' || value == null ? fallback : Number(value);
+    if(!Number.isFinite(raw) || raw <= 0) throw new Error(field + ' ต้องมากกว่า 0');
+    return raw;
+  };
+  const nonNegativeNumber = (value, field, fallback) => {
+    const raw = value === '' || value == null ? fallback : Number(value);
+    if(!Number.isFinite(raw) || raw < 0) throw new Error(field + ' ต้องไม่ติดลบ');
+    return raw;
+  };
+  function parseResourceImportRows(rows){
+    return rows.filter(hasRowValue).map((row,index)=>{
+      try{
+        const action = importAction(importValue(row,'action'));
+        const id = String(importValue(row,'id') || '').trim();
+        const resource_code = String(importValue(row,'resource code','resource_code','code') || '').trim();
+        if(action === 'DELETE'){
+          if(!id && !resource_code) throw new Error('ระบุ ID หรือ Resource Code ที่จะลบ');
+          return {action,id,resource_code};
+        }
+        const name = String(importValue(row,'name','resource name') || '').trim();
+        const resource_type = String(importValue(row,'type','resource type','resource_type') || 'Labor').trim();
+        if(!resource_code || !name) throw new Error('ต้องระบุ Resource Code และ Name');
+        if(!RESOURCE_TYPES.includes(resource_type)) throw new Error('Type ต้องเป็น ' + RESOURCE_TYPES.join(', '));
+        return {
+          action,id,resource_code,name,resource_type,
+          capacity:positiveNumber(importValue(row,'capacity/day','capacity','capacity per day'), 'Capacity', 1),
+          unit:String(importValue(row,'unit') || 'person').trim(),
+          daily_cost:nonNegativeNumber(importValue(row,'cost/day','daily cost','daily_cost'), 'Cost/Day', 0),
+          is_active:importBoolean(importValue(row,'active','is active','is_active'),true),
+          sort_order:Math.trunc(nonNegativeNumber(importValue(row,'sort order','sort_order'), 'Sort Order', 0)),
+          notes:String(importValue(row,'notes') || '').trim() || null
+        };
+      }catch(error){
+        throw new Error('Resources แถว ' + (index+2) + ': ' + error.message);
+      }
+    });
+  }
+  function parseAssignmentImportRows(rows){
+    return rows.filter(hasRowValue).map((row,index)=>{
+      try{
+        const action = importAction(importValue(row,'action'));
+        const id = String(importValue(row,'id') || '').trim();
+        const resource_code = String(importValue(row,'resource code','resource_code') || '').trim();
+        if(action === 'DELETE'){
+          if(!id) throw new Error('ต้องระบุ ID ของ Assignment ที่จะลบ');
+          return {action,id,resource_code};
+        }
+        const activity_name = String(importValue(row,'activity name','activity_name','activity') || '').trim();
+        const start_date = importDate(importValue(row,'start date','start_date','start'));
+        const end_date = importDate(importValue(row,'end date','end_date','end'));
+        const status = String(importValue(row,'status') || 'Planned').trim();
+        if(!resource_code || !activity_name || !start_date || !end_date) throw new Error('ต้องระบุ Resource Code, Activity Name, Start Date และ End Date');
+        if(end_date < start_date) throw new Error('End Date ต้องไม่น้อยกว่า Start Date');
+        if(!ASSIGNMENT_STATUSES.includes(status)) throw new Error('Status ต้องเป็น ' + ASSIGNMENT_STATUSES.join(', '));
+        return {
+          action,id,resource_code,
+          task_code:String(importValue(row,'task code','task_code') || '').trim() || null,
+          activity_name,start_date,end_date,
+          planned_qty:positiveNumber(importValue(row,'quantity/day','qty/day','planned qty','planned_qty'), 'Quantity/Day', 1),
+          status,notes:String(importValue(row,'notes') || '').trim() || null
+        };
+      }catch(error){
+        throw new Error('Assignments แถว ' + (index+2) + ': ' + error.message);
+      }
+    });
+  }
+
   const CSS = `
     .rp-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:14px}.rp-head h2{margin:0;color:var(--charcoal);font-size:21px}.rp-head p{margin:4px 0 0;color:var(--muted);font-size:12px}
     .rp-actions,.rp-toolbar{display:flex;gap:8px;align-items:end;flex-wrap:wrap}.rp-btn{border:1px solid var(--line);background:#fff;color:var(--charcoal);border-radius:7px;padding:8px 11px;font:700 12px var(--body);cursor:pointer}.rp-btn.primary{background:var(--amber-deep);border-color:var(--amber-deep);color:#fff}.rp-btn.danger{color:var(--danger);border-color:#FCA5A5;background:#FFF7F7}.rp-btn:disabled{opacity:.45;cursor:not-allowed}
@@ -83,6 +179,7 @@
     .rp-type{display:inline-block;padding:2px 6px;border-radius:10px;background:#EEF2FF;color:#3730A3;font-size:10px;font-weight:700}.rp-status{font-size:10px;font-weight:700;color:var(--amber-deep)}.rp-inactive{opacity:.5}
     .rp-matrix th:first-child,.rp-matrix td:first-child{position:sticky;left:0;background:#fff;z-index:2;min-width:180px}.rp-util{min-width:86px;text-align:center!important;border-left:1px solid #EEF1F4}.rp-util.good{background:#F0FDF4;color:#166534}.rp-util.near{background:#FFFBEB;color:#92400E}.rp-util.over{background:#FEF2F2;color:#B91C1C;font-weight:800}.rp-util small{display:block;font-size:9px;color:inherit;opacity:.78}
     .rp-empty{padding:20px;text-align:center;color:var(--muted);font-size:13px}.rp-toolbar{margin-bottom:14px;padding:10px;background:#fff;border:1px solid var(--line);border-radius:9px}.rp-field{display:flex;flex-direction:column;gap:4px}.rp-field label{font-size:10.5px;color:var(--muted);font-weight:700}.rp-field input,.rp-field select,.rp-field textarea{border:1px solid var(--line);border-radius:6px;padding:7px 8px;font:12.5px var(--body);background:#fff;color:var(--ink)}.rp-field textarea{resize:vertical;min-height:64px}
+    .rp-import-note{margin:-4px 0 14px;padding:8px 10px;border:1px solid #DBEAFE;border-radius:8px;background:#EFF6FF;color:#1E40AF;font-size:11px}
     .rp-dialog{border:0;border-radius:12px;padding:0;width:min(620px,calc(100vw - 28px));box-shadow:0 20px 60px rgba(15,23,42,.3)}.rp-dialog::backdrop{background:rgba(15,23,42,.5)}.rp-dialog-head{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}.rp-dialog-head h3{margin:0;font-size:15px}.rp-dialog-close{border:0;background:none;font-size:20px;cursor:pointer;color:var(--muted)}.rp-form{padding:16px}.rp-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.rp-form-grid .full{grid-column:1/-1}.rp-form-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.rp-form-error{display:none;margin:0 0 12px;padding:8px 10px;background:#FEF2F2;color:var(--danger);border-radius:6px;font-size:12px}.rp-form-error.show{display:block}.rp-note{font-size:11px;color:var(--muted);margin-top:7px}.rp-card-head .rp-note{margin-top:0}
     @media(max-width:760px){.rp-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.rp-head{flex-direction:column}.rp-form-grid{grid-template-columns:1fr}.rp-form-grid .full{grid-column:auto}}
   `;
@@ -102,7 +199,7 @@
 
   function createRenderer(options){
     installCss();
-    const {baseUrl, headers, container, fetchAllRows, escapeHtml, showToast, viewOnly} = options;
+    const {baseUrl, headers, container, fetchAllRows, escapeHtml, showToast, viewOnly, xlsx} = options;
     const esc = value => escapeHtml(value == null ? '' : String(value));
     let resources = [], assignments = [], tasks = [];
     let rangeStart = mondayOf(todayIso()), rangeEnd = addDays(rangeStart, 27);
@@ -169,8 +266,9 @@
       container.innerHTML = `
         <div class="rp-head">
           <div><h2>Resource Planning</h2><p>วางแผนกำลังคน เครื่องจักร และผู้รับเหมา พร้อมตรวจ Capacity แบบรายวัน</p></div>
-          <div class="rp-actions">${viewOnly?'':`<button class="rp-btn primary" id="rpAddAssignment">+ Assign Resource</button><button class="rp-btn" id="rpAddResource">+ New Resource</button>`}</div>
+          <div class="rp-actions">${viewOnly?'':`<button class="rp-btn primary" id="rpAddAssignment">+ Assign Resource</button><button class="rp-btn" id="rpAddResource">+ New Resource</button><button class="rp-btn" id="rpImportExcel">Import Excel</button><button class="rp-btn" id="rpExportExcel">Export Excel</button><input id="rpImportFile" type="file" accept=".xlsx,.xls" hidden>`}</div>
         </div>
+        ${viewOnly?'':'<div class="rp-import-note">Excel ใช้ 2 ชีต: <b>Resources</b> และ <b>Assignments</b> · เพิ่ม/แก้ไขโดยกรอกข้อมูล · ลบแถวโดยใส่ <b>DELETE</b> ในคอลัมน์ <b>Action</b> · คง ID เดิมเพื่ออัปเดตข้อมูล</div>'}
         <div class="rp-toolbar">
           <div class="rp-field"><label>Start</label><input id="rpRangeStart" type="date" value="${esc(rangeStart)}"></div>
           <div class="rp-field"><label>End</label><input id="rpRangeEnd" type="date" value="${esc(rangeEnd)}"></div>
@@ -239,6 +337,18 @@
       if(addAssignment) addAssignment.addEventListener('click',()=>openAssignmentDialog());
       const addResource = document.getElementById('rpAddResource');
       if(addResource) addResource.addEventListener('click',()=>openResourceDialog());
+      const importExcel = document.getElementById('rpImportExcel');
+      const importFile = document.getElementById('rpImportFile');
+      const exportExcel = document.getElementById('rpExportExcel');
+      if(importExcel && importFile){
+        importExcel.addEventListener('click',()=>importFile.click());
+        importFile.addEventListener('change',async event=>{
+          const file = event.target.files && event.target.files[0];
+          if(file) await importWorkbook(file,importExcel);
+          event.target.value = '';
+        });
+      }
+      if(exportExcel) exportExcel.addEventListener('click',exportWorkbook);
       container.querySelectorAll('.rp-edit-resource').forEach(button=>button.addEventListener('click',()=>openResourceDialog(resources.find(row=>String(row.id)===button.dataset.id))));
       container.querySelectorAll('.rp-delete-resource').forEach(button=>button.addEventListener('click',()=>deleteRecord('resource_planning_resources', button.dataset.id, 'ลบ Resource นี้?')));
       container.querySelectorAll('.rp-edit-assignment').forEach(button=>button.addEventListener('click',()=>openAssignmentDialog(assignments.find(row=>String(row.id)===button.dataset.id))));
@@ -348,10 +458,141 @@
       try{ await api(table,'DELETE',undefined,'?id=eq.'+encodeURIComponent(id)); showToast('ลบข้อมูลแล้ว'); await loadData(); }
       catch(error){ showToast('ลบไม่สำเร็จ: ' + error.message,true); }
     }
+    function exportWorkbook(){
+      if(!xlsx){ showToast('ไม่พบไลบรารี Excel',true); return; }
+      const workbook = xlsx.utils.book_new();
+      const resourceRows = resources.map(item=>({
+        Action:'',ID:item.id,'Resource Code':item.resource_code,Name:item.name,Type:item.resource_type,
+        'Capacity/Day':item.capacity,Unit:item.unit,'Cost/Day':item.daily_cost,Active:item.is_active!==false?'Yes':'No',
+        'Sort Order':item.sort_order,Notes:item.notes || ''
+      }));
+      const byResourceId = new Map(resources.map(item=>[String(item.id),item]));
+      const assignmentRows = assignments.map(item=>({
+        Action:'',ID:item.id,'Resource Code':(byResourceId.get(String(item.resource_id)) || {}).resource_code || '',
+        'Task Code':item.task_code || '','Activity Name':item.activity_name,'Start Date':item.start_date,'End Date':item.end_date,
+        'Quantity/Day':item.planned_qty,Status:item.status,Notes:item.notes || ''
+      }));
+      const append = (name, rows, headers) => {
+        const sheet = xlsx.utils.json_to_sheet(rows, {header:headers});
+        xlsx.utils.book_append_sheet(workbook,sheet,name);
+      };
+      append('Resources',resourceRows,['Action','ID','Resource Code','Name','Type','Capacity/Day','Unit','Cost/Day','Active','Sort Order','Notes']);
+      append('Assignments',assignmentRows,['Action','ID','Resource Code','Task Code','Activity Name','Start Date','End Date','Quantity/Day','Status','Notes']);
+      xlsx.writeFile(workbook,'resource_planning_database_' + todayIso() + '.xlsx');
+      showToast('Export Excel แล้ว');
+    }
+    async function importWorkbook(file, button){
+      if(!xlsx){ showToast('ไม่พบไลบรารี Excel',true); return; }
+      const originalLabel = button.textContent;
+      button.disabled = true; button.textContent = 'กำลังนำเข้า...';
+      try{
+        const workbook = xlsx.read(await file.arrayBuffer(),{type:'array',cellDates:true});
+        const resourceSheet = workbook.Sheets.Resources || workbook.Sheets.resources || workbook.Sheets['Resource Master'];
+        const assignmentSheet = workbook.Sheets.Assignments || workbook.Sheets.assignments;
+        if(!resourceSheet && !assignmentSheet) throw new Error('ไม่พบชีต Resources หรือ Assignments');
+        const resourceRows = parseResourceImportRows(resourceSheet ? xlsx.utils.sheet_to_json(resourceSheet,{defval:''}) : []);
+        const assignmentRows = parseAssignmentImportRows(assignmentSheet ? xlsx.utils.sheet_to_json(assignmentSheet,{defval:''}) : []);
+        if(!resourceRows.length && !assignmentRows.length) throw new Error('ไม่พบข้อมูลในไฟล์ Excel');
+        const deleteCount = resourceRows.concat(assignmentRows).filter(row=>row.action==='DELETE').length;
+        const saveCount = resourceRows.length + assignmentRows.length - deleteCount;
+        if(!window.confirm(`นำเข้า ${file.name}\nเพิ่ม/อัปเดต ${saveCount} รายการ · ลบ ${deleteCount} รายการ\n\nดำเนินการกับฐานข้อมูลตอนนี้?`)) return;
+        await applyImport(resourceRows,assignmentRows);
+        showToast(`นำเข้า Excel แล้ว (${saveCount} เพิ่ม/แก้ไข, ${deleteCount} ลบ)`);
+        await loadData();
+      }catch(error){
+        showToast('นำเข้าไม่สำเร็จ: ' + error.message,true);
+      }finally{
+        if(button.isConnected){ button.disabled = false; button.textContent = originalLabel; }
+      }
+    }
+    async function applyImport(resourceRows,assignmentRows){
+      const resourceById = new Map(resources.map(row=>[String(row.id),row]));
+      const resourceByCode = new Map(resources.map(row=>[row.resource_code,row]));
+      const assignmentById = new Map(assignments.map(row=>[String(row.id),row]));
+      const deletingAssignmentIds = new Set(assignmentRows.filter(row=>row.action==='DELETE' && row.id).map(row=>row.id));
+      const explicitlyDeletingAssignmentIds = new Set(deletingAssignmentIds);
+      const deletingResourceRows = resourceRows.filter(row=>row.action==='DELETE');
+      const deletingResourceIds = new Set();
+      const importedCodes = new Set();
+      resourceRows.forEach(row=>{
+        if(row.action !== 'SAVE') return;
+        if(importedCodes.has(row.resource_code)) throw new Error('Resource Code ซ้ำในไฟล์: ' + row.resource_code);
+        importedCodes.add(row.resource_code);
+      });
+      deletingResourceRows.forEach(row=>{
+        const existing = resourceById.get(String(row.id)) || resourceByCode.get(row.resource_code);
+        if(!existing) throw new Error('ไม่พบ Resource ที่ต้องการลบ: ' + (row.resource_code || row.id));
+        deletingResourceIds.add(String(existing.id));
+      });
+      assignments.filter(row=>deletingResourceIds.has(String(row.resource_id))).forEach(row=>deletingAssignmentIds.add(String(row.id)));
+      assignmentRows.filter(row=>row.action==='DELETE').forEach(row=>{
+        if(!assignmentById.has(String(row.id))) throw new Error('ไม่พบ Assignment ที่ต้องการลบ: ' + row.id);
+      });
+
+      const assignmentIds = new Map();
+      assignmentRows.forEach(row=>{
+        if(!row.id) return;
+        const previous = assignmentIds.get(row.id);
+        if(previous && previous !== row.action) throw new Error('Assignment ID ถูกระบุทั้งอัปเดตและลบ: ' + row.id);
+        if(previous) throw new Error('Assignment ID ซ้ำในไฟล์: ' + row.id);
+        assignmentIds.set(row.id,row.action);
+      });
+      const prospectiveCodes = new Map();
+      resources.filter(row=>!deletingResourceIds.has(String(row.id))).forEach(row=>prospectiveCodes.set(row.resource_code,row));
+      resourceRows.filter(row=>row.action==='SAVE').forEach(row=>{
+        const current = resourceById.get(String(row.id)) || resourceByCode.get(row.resource_code);
+        if(current && deletingResourceIds.has(String(current.id))) throw new Error('Resource ถูกระบุทั้งอัปเดตและลบ: ' + row.resource_code);
+        if(current) prospectiveCodes.delete(current.resource_code);
+        const duplicate = prospectiveCodes.get(row.resource_code);
+        if(duplicate && (!current || String(duplicate.id) !== String(current.id))) throw new Error('Resource Code ซ้ำกับข้อมูลเดิม: ' + row.resource_code);
+        prospectiveCodes.set(row.resource_code,{...current,...row});
+      });
+      assignmentRows.filter(row=>row.action==='SAVE').forEach(row=>{
+        if(explicitlyDeletingAssignmentIds.has(String(row.id))) throw new Error('Assignment ถูกระบุทั้งอัปเดตและลบ: ' + (row.id || row.activity_name));
+        if(!prospectiveCodes.has(row.resource_code)){
+          const current = assignmentById.get(String(row.id));
+          const removedWithResource = current && deletingResourceIds.has(String(current.resource_id));
+          if(!removedWithResource) throw new Error('ไม่พบ Resource Code "' + row.resource_code + '" สำหรับ Assignment');
+        }
+      });
+
+      for(const id of deletingAssignmentIds){
+        if(assignmentById.has(id)) await api('resource_planning_assignments','DELETE',undefined,'?id=eq.'+encodeURIComponent(id));
+      }
+
+      for(const id of deletingResourceIds){
+        await api('resource_planning_resources','DELETE',undefined,'?id=eq.'+encodeURIComponent(id));
+      }
+
+      const effectiveResourceByCode = new Map(resources.filter(row=>!deletingResourceIds.has(String(row.id))).map(row=>[row.resource_code,row]));
+      for(const row of resourceRows.filter(row=>row.action==='SAVE')){
+        const current = resourceById.get(String(row.id)) || effectiveResourceByCode.get(row.resource_code);
+        const {action,id,...payload} = row;
+        if(current){
+          await api('resource_planning_resources','PATCH',payload,'?id=eq.'+encodeURIComponent(current.id));
+          effectiveResourceByCode.delete(current.resource_code);
+          const updated = {...current,...payload};
+          effectiveResourceByCode.set(updated.resource_code,updated);
+        }else{
+          const created = await api('resource_planning_resources','POST',id ? {...payload,id} : payload);
+          effectiveResourceByCode.set(created[0].resource_code,created[0]);
+        }
+      }
+
+      for(const row of assignmentRows.filter(row=>row.action==='SAVE')){
+        const resource = effectiveResourceByCode.get(row.resource_code);
+        const current = assignmentById.get(String(row.id));
+        if(!resource && current && deletingResourceIds.has(String(current.resource_id))) continue;
+        const {action,id,resource_code,...values} = row;
+        const payload = {...values,resource_id:resource.id};
+        if(current) await api('resource_planning_assignments','PATCH',payload,'?id=eq.'+encodeURIComponent(current.id));
+        else await api('resource_planning_assignments','POST',id ? {...payload,id} : payload);
+      }
+    }
     loadData();
   }
 
-  const api = {datesBetween,buildDailyLoad,summarizeByWeek,detectTaskDates,createRenderer};
+  const api = {datesBetween,buildDailyLoad,summarizeByWeek,detectTaskDates,parseResourceImportRows,parseAssignmentImportRows,createRenderer};
   root.ResourcePlanning = api;
   if(typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

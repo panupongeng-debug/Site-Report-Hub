@@ -51,12 +51,14 @@
     return {
       weeks,
       rows:resources.map(resource=>{
+        const resourceId = String(resource.id);
+        const capacity = numberValue(resource.capacity);
         const values = weeks.map(week=>{
           const dates = datesBetween(week.start > rangeStart ? week.start : rangeStart, week.end < rangeEnd ? week.end : rangeEnd);
-          const peaks = dates.map(date => numberValue((loads.get(String(resource.id) + '|' + date) || {}).quantity));
-          const peak = peaks.length ? Math.max(...peaks) : 0;
-          const capacity = numberValue(resource.capacity);
-          return {week, peak, capacity, overloaded:capacity > 0 && peak > capacity + 1e-9};
+          const dailyLoads = dates.map(date=>loads.get(resourceId + '|' + date));
+          const peak = dailyLoads.length ? Math.max(...dailyLoads.map(day=>day?.quantity ?? 0)) : 0;
+          const overloadDays = capacity > 0 ? dailyLoads.filter(day=>day && day.quantity > capacity + 1e-9) : [];
+          return {week, peak, capacity, overloaded:overloadDays.length > 0, overloadDays};
         });
         return {resource, values};
       })
@@ -246,8 +248,12 @@
     .rp-card{background:#fff;border:1px solid var(--line);border-radius:10px;margin-bottom:14px;overflow:hidden}.rp-card-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 13px;border-bottom:1px solid var(--line);background:#F8FAFC}.rp-card-head h3{margin:0;font-size:13px;color:var(--charcoal)}.rp-card-body{padding:12px}.rp-scroll{overflow:auto}
     .rp-table{width:100%;border-collapse:collapse;font-size:12px}.rp-table th,.rp-table td{padding:8px 9px;border-bottom:1px solid #EEF1F4;text-align:left;white-space:nowrap}.rp-table th{position:sticky;top:0;background:#F8FAFC;color:var(--muted);font-size:10.5px;text-transform:uppercase;letter-spacing:.03em}.rp-table tbody tr:hover{background:#FAFCFD}.rp-table td.rp-cell-wrap{white-space:normal;min-width:180px}.rp-table .num{text-align:right;font-family:var(--mono)}.rp-table .actions{display:flex;gap:5px}.rp-table .icon-btn{border:1px solid var(--line);background:#fff;border-radius:5px;padding:4px 7px;cursor:pointer;font-size:11px}
     .rp-assignments th,.rp-assignments td{padding-block:3px;line-height:1.3}
+    .rp-assignment-filter{display:block;max-width:180px;margin-top:3px;padding:3px 4px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--ink);font:11px var(--body)}
     .rp-type{display:inline-block;padding:2px 6px;border-radius:10px;background:#EEF2FF;color:#3730A3;font-size:10px;font-weight:700}.rp-status{font-size:10px;font-weight:700;color:var(--amber-deep)}.rp-inactive{opacity:.5}
     .rp-matrix th:first-child,.rp-matrix td:first-child{position:sticky;left:0;background:#fff;z-index:2;min-width:180px}.rp-util{min-width:86px;text-align:center!important;border-left:1px solid #EEF1F4}.rp-util.good{background:#F0FDF4;color:#166534}.rp-util.near{background:#FFFBEB;color:#92400E}.rp-util.over{background:#FEF2F2;color:#B91C1C;font-weight:800}.rp-util small{display:block;font-size:9px;color:inherit;opacity:.78}
+    .rp-overload-trigger{display:block;width:100%;padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:help}
+    .rp-overload-popup{position:fixed;inset:auto;margin:0;width:min(340px,calc(100vw - 16px));max-height:min(360px,var(--rp-popup-space,calc(100vh - 16px)));overflow:auto;overscroll-behavior:contain;padding:12px;border:1px solid #FCA5A5;border-radius:8px;box-shadow:0 6px 20px #0F172A26;background:#fff;color:var(--ink);font:12px/1.45 var(--body);text-align:left;white-space:normal;overflow-wrap:anywhere}
+    .rp-overload-popup h4{margin:0;color:#B91C1C;font-size:13px}.rp-overload-day{display:flex;justify-content:space-between;gap:8px;margin-top:8px;padding-top:6px;border-top:1px solid #FEE2E2}.rp-overload-popup ul{margin:3px 0 0;padding-inline-start:18px}.rp-overload-popup li+li{margin-top:3px}
     .rp-empty{padding:20px;text-align:center;color:var(--muted);font-size:13px}.rp-toolbar{margin-bottom:14px;padding:10px;background:#fff;border:1px solid var(--line);border-radius:9px}.rp-field{display:flex;flex-direction:column;gap:4px}.rp-field label{font-size:10.5px;color:var(--muted);font-weight:700}.rp-field input,.rp-field select,.rp-field textarea{border:1px solid var(--line);border-radius:6px;padding:7px 8px;font:12.5px var(--body);background:#fff;color:var(--ink)}.rp-field textarea{resize:vertical;min-height:64px}
     .rp-import-note{margin:-4px 0 14px;padding:8px 10px;border:1px solid #DBEAFE;border-radius:8px;background:#EFF6FF;color:#1E40AF;font-size:11px}
     .rp-dialog{border:0;border-radius:12px;padding:0;width:min(620px,calc(100vw - 28px));box-shadow:0 20px 60px rgba(15,23,42,.3)}.rp-dialog::backdrop{background:rgba(15,23,42,.5)}.rp-dialog-head{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}.rp-dialog-head h3{margin:0;font-size:15px}.rp-dialog-close{border:0;background:none;font-size:20px;cursor:pointer;color:var(--muted)}.rp-form{padding:16px}.rp-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.rp-form-grid .full{grid-column:1/-1}.rp-form-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.rp-form-error{display:none;margin:0 0 12px;padding:8px 10px;background:#FEF2F2;color:var(--danger);border-radius:6px;font-size:12px}.rp-form-error.show{display:block}.rp-note{font-size:11px;color:var(--muted);margin-top:7px}.rp-card-head .rp-note{margin-top:0}
@@ -273,6 +279,7 @@
     const esc = value => escapeHtml(value == null ? '' : String(value));
     let resources = [], assignments = [], tasks = [];
     let rangeStart = mondayOf(todayIso()), rangeEnd = addDays(rangeStart, 27);
+    let assignmentResourceId = '';
     let activeDialog = null;
 
     const url = table => baseUrl + '/rest/v1/' + table;
@@ -318,14 +325,7 @@
       const activeResources = resources.filter(resource => resource.is_active !== false);
       const visibleAssignments = assignments.filter(item => item.status !== 'Cancelled' && item.end_date >= rangeStart && item.start_date <= rangeEnd);
       const summary = summarizeByWeek(activeResources, visibleAssignments, rangeStart, rangeEnd);
-      const overloadDays = new Set();
-      const daily = buildDailyLoad(activeResources, visibleAssignments, rangeStart, rangeEnd);
-      activeResources.forEach(resource=>{
-        datesBetween(rangeStart, rangeEnd).forEach(date=>{
-          const row = daily.get(String(resource.id) + '|' + date);
-          if(row && numberValue(resource.capacity) > 0 && row.quantity > numberValue(resource.capacity) + 1e-9) overloadDays.add(String(resource.id)+'|'+date);
-        });
-      });
+      const overloadDayCount = summary.rows.reduce((total,row)=>row.values.reduce((count,value)=>count + value.overloadDays.length,total),0);
       const days = Math.max(1, toDay(rangeEnd) - toDay(rangeStart) + 1);
       const plannedCost = visibleAssignments.reduce((sum,item)=>{
         const resource = resources.find(row=>String(row.id)===String(item.resource_id));
@@ -349,11 +349,11 @@
         <div class="rp-kpis">
           <div class="rp-kpi"><b>${activeResources.length}</b><span>Active Resources</span></div>
           <div class="rp-kpi"><b>${visibleAssignments.length}</b><span>Assignments in Range</span></div>
-          <div class="rp-kpi ${overloadDays.size?'alert':''}"><b>${overloadDays.size}</b><span>Over-capacity Days</span></div>
+          <div class="rp-kpi ${overloadDayCount?'alert':''}"><b>${overloadDayCount}</b><span>Over-capacity Days</span></div>
           <div class="rp-kpi"><b>฿${fmt(plannedCost)}</b><span>Estimated Resource Cost</span></div>
         </div>
         <div class="rp-card">
-          <div class="rp-card-head"><h3>Weekly Capacity — Peak per Day</h3><span class="rp-note">แดง = เกิน Capacity · เหลือง = ใช้ตั้งแต่ 80%</span></div>
+          <div class="rp-card-head"><h3>Weekly Capacity — Peak per Day</h3><span class="rp-note">แดง = เกิน Capacity (ชี้หรือคลิกเพื่อดูงาน) · เหลือง = ใช้ตั้งแต่ 80%</span></div>
           <div class="rp-scroll">${renderMatrix(summary)}</div>
         </div>
         <div class="rp-card">
@@ -361,7 +361,7 @@
           <div class="rp-scroll">${renderResources()}</div>
         </div>
         <div class="rp-card">
-          <div class="rp-card-head"><h3>Assignments (${visibleAssignments.length})</h3>${viewOnly?'':`<div class="rp-actions"><select id="rpSyncDateMode" title="ใช้วันที่จากแผนชุดไหนของ Activity"><option value="plan">Plan</option><option value="forecast">Forecast</option></select><button class="rp-btn" id="rpSyncTaskDates" title="อัปเดต Start / End ของทุก Assignment ที่มี Task Code ให้ตรงกับ Activity ใน Project Schedule">🔗 Update Start/End ตาม Activities</button></div>`}</div>
+          <div class="rp-card-head"><h3>Assignments (<span id="rpAssignmentCount" aria-live="polite">${visibleAssignments.length}</span>)</h3>${viewOnly?'':`<div class="rp-actions"><select id="rpSyncDateMode" title="ใช้วันที่จากแผนชุดไหนของ Activity"><option value="plan">Plan</option><option value="forecast">Forecast</option></select><button class="rp-btn" id="rpSyncTaskDates" title="อัปเดต Start / End ของทุก Assignment ที่มี Task Code ให้ตรงกับ Activity ใน Project Schedule">🔗 Update Start/End ตาม Activities</button></div>`}</div>
           <div class="rp-scroll">${renderAssignments(visibleAssignments)}</div>
         </div>
       `;
@@ -370,30 +370,108 @@
     function renderMatrix(summary){
       if(!summary.rows.length) return '<div class="rp-empty">ยังไม่มี Resource — เพิ่ม Resource ก่อนเริ่มวางแผน</div>';
       const header = summary.weeks.map(week=>`<th class="rp-util">${esc(week.label)}<small>${esc(week.end.slice(5))}</small></th>`).join('');
-      const body = summary.rows.map(({resource,values})=>`
+      const body = summary.rows.map(({resource,values},rowIndex)=>`
         <tr><td><b>${esc(resource.name)}</b><br><span class="rp-type">${esc(resource.resource_type)}</span> ${esc(resource.unit)} · Cap ${fmt(resource.capacity)}</td>
-          ${values.map(value=>{
+          ${values.map((value,weekIndex)=>{
             const ratio = value.capacity > 0 ? value.peak / value.capacity : 0;
-            const cls = value.overloaded ? 'over' : ratio >= .8 ? 'near' : 'good';
-            return `<td class="rp-util ${cls}">${fmt(value.peak)} / ${fmt(value.capacity)}<small>${Math.round(ratio*100)}%</small></td>`;
+            const label = `${fmt(value.peak)} / ${fmt(value.capacity)}<small>${Math.round(ratio*100)}%</small>`;
+            if(!value.overloaded) return `<td class="rp-util ${ratio >= .8 ? 'near' : 'good'}">${label}</td>`;
+            const popupId = `rpOverload-${rowIndex}-${weekIndex}`;
+            return `<td class="rp-util over"><button type="button" class="rp-overload-trigger" aria-controls="${popupId}" aria-expanded="false" aria-label="${esc(`ดูงานที่เกิน Capacity: ${resource.name} (${value.week.start} ถึง ${value.week.end}) — ${fmt(value.peak)} / ${fmt(value.capacity)}`)}">${label}</button>${renderOverloadPopup(popupId,resource,value)}</td>`;
           }).join('')}
         </tr>`).join('');
       return `<table class="rp-table rp-matrix"><thead><tr><th>Resource</th>${header}</tr></thead><tbody>${body}</tbody></table>`;
     }
+    function renderOverloadPopup(id,resource,value){
+      const unit = esc(resource.unit);
+      return `<div id="${id}" class="rp-overload-popup" popover="auto" tabindex="0" role="region" aria-label="งานตามแผนในวันที่เกิน Capacity">
+        <h4>${esc(resource.name)} — งานตามแผนในวันที่เกิน Capacity</h4>
+        ${value.overloadDays.map(day=>`
+          <div class="rp-overload-day"><b><time datetime="${esc(day.date)}">${esc(day.date)}</time></b><span>${fmt(day.quantity)} / ${fmt(value.capacity)} ${unit}</span></div>
+          <ul>${day.assignments.map(item=>{
+            const activity = item.activity_name || item.task_code || '-';
+            const code = item.task_code && item.task_code !== activity ? ` (${esc(item.task_code)})` : '';
+            return `<li>${esc(activity)}${code} — <b>${fmt(item.planned_qty)} ${unit}</b></li>`;
+          }).join('')}</ul>`).join('')}
+      </div>`;
+    }
+    function bindOverloadPopups(){
+      const matrix = container.querySelector('.rp-matrix');
+      if(!matrix) return;
+      matrix.querySelectorAll('.rp-util.over').forEach(cell=>{
+        const trigger = cell.querySelector('.rp-overload-trigger');
+        const popup = cell.querySelector('.rp-overload-popup');
+        const close = ()=>{
+          if(popup.matches(':popover-open')) popup.hidePopover();
+        };
+        const open = ()=>{
+          if(popup.matches(':popover-open')) return;
+          const anchor = cell.getBoundingClientRect();
+          const viewport = document.documentElement;
+          const above = anchor.top - 8;
+          const below = viewport.clientHeight - anchor.bottom - 8;
+          popup.style.removeProperty('--rp-popup-space');
+          popup.showPopover({source:trigger});
+          const placeBelow = popup.offsetHeight <= below || below >= above;
+          popup.style.setProperty('--rp-popup-space', Math.max(0,placeBelow ? below : above)+'px');
+          popup.style.left = Math.max(8,Math.min(anchor.left,viewport.clientWidth - popup.offsetWidth - 8))+'px';
+          popup.style.top = (placeBelow ? anchor.bottom : anchor.top - popup.offsetHeight)+'px';
+        };
+        popup.addEventListener('beforetoggle',event=>trigger.setAttribute('aria-expanded',String(event.newState==='open')));
+        cell.addEventListener('pointerenter',event=>{ if(event.pointerType==='mouse') open(); });
+        cell.addEventListener('pointerleave',()=>{ if(!cell.contains(document.activeElement)) close(); });
+        cell.addEventListener('focusout',event=>{
+          if(!cell.contains(event.relatedTarget) && !cell.matches(':hover') && !popup.matches(':hover')) close();
+        });
+        cell.addEventListener('keydown',event=>{
+          if(event.key==='Escape' && popup.matches(':popover-open')){
+            event.preventDefault();
+            close();
+          }
+        });
+        trigger.addEventListener('click',open);
+      });
+      matrix.parentElement.addEventListener('scroll',()=>matrix.querySelector('.rp-overload-popup:popover-open')?.hidePopover(),{passive:true});
+    }
     function renderAssignments(rows){
-      if(!rows.length) return '<div class="rp-empty">ไม่มี Assignment ในช่วงที่เลือก</div>';
       const byId = new Map(resources.map(resource=>[String(resource.id),resource]));
-      return `<table class="rp-table rp-assignments"><thead><tr><th>Resource</th><th>Activity</th><th>Start</th><th>End</th><th class="num">Qty/Day</th><th>Status</th><th>Notes</th>${viewOnly?'':'<th></th>'}</tr></thead><tbody>${rows.map(item=>{
+      if(!byId.has(assignmentResourceId)) assignmentResourceId = '';
+      const resourceOptions = resources.map(resource=>({value:resource.id,label:resource.resource_code+' — '+resource.name}));
+      const filter = `<select id="rpAssignmentResourceFilter" class="rp-assignment-filter" aria-label="กรอง Assignments ตาม Resource">${optionHtml(resourceOptions,assignmentResourceId,'<option value="">ทั้งหมด</option>')}</select>`;
+      return `<table class="rp-table rp-assignments"><thead><tr><th scope="col">Resource${filter}</th><th>Activity</th><th>Start</th><th>End</th><th class="num">Qty/Day</th><th>Status</th><th>Notes</th>${viewOnly?'':'<th></th>'}</tr></thead><tbody>${rows.map(item=>{
         const resource = byId.get(String(item.resource_id)) || {};
         const activity = item.activity_name || item.task_code || '-';
-        return `<tr><td><b>${esc(resource.name || 'Missing resource')}</b>${resource.resource_code?`<br><small>${esc(resource.resource_code)}</small>`:''}</td><td class="rp-cell-wrap">${esc(activity)}${item.task_code && item.task_code !== activity?`<br><small>${esc(item.task_code)}</small>`:''}</td><td>${esc(item.start_date)}</td><td>${esc(item.end_date)}</td><td class="num">${fmt(item.planned_qty)} ${esc(resource.unit || '')}</td><td><span class="rp-status">${esc(item.status)}</span></td><td class="rp-cell-wrap">${esc(item.notes)}</td>${viewOnly?'':`<td><div class="actions"><button class="icon-btn rp-edit-assignment" data-id="${esc(item.id)}">แก้ไข</button><button class="icon-btn rp-delete-assignment" data-id="${esc(item.id)}">ลบ</button></div></td>`}</tr>`;
-      }).join('')}</tbody></table>`;
+        return `<tr data-resource-id="${esc(item.resource_id)}"><td><b>${esc(resource.name || 'Missing resource')}</b>${resource.resource_code?`<br><small>${esc(resource.resource_code)}</small>`:''}</td><td class="rp-cell-wrap">${esc(activity)}${item.task_code && item.task_code !== activity?`<br><small>${esc(item.task_code)}</small>`:''}</td><td>${esc(item.start_date)}</td><td>${esc(item.end_date)}</td><td class="num">${fmt(item.planned_qty)} ${esc(resource.unit || '')}</td><td><span class="rp-status">${esc(item.status)}</span></td><td class="rp-cell-wrap">${esc(item.notes)}</td>${viewOnly?'':`<td><div class="actions"><button class="icon-btn rp-edit-assignment" data-id="${esc(item.id)}">แก้ไข</button><button class="icon-btn rp-delete-assignment" data-id="${esc(item.id)}">ลบ</button></div></td>`}</tr>`;
+      }).join('')}<tr id="rpAssignmentsEmpty" hidden><td colspan="${viewOnly?7:8}"><div class="rp-empty"></div></td></tr></tbody></table>`;
+    }
+    function bindAssignmentFilter(){
+      const filter = container.querySelector('#rpAssignmentResourceFilter');
+      const rows = container.querySelectorAll('.rp-assignments tbody tr[data-resource-id]');
+      const count = container.querySelector('#rpAssignmentCount');
+      const empty = container.querySelector('#rpAssignmentsEmpty');
+      const applyFilter = ()=>{
+        assignmentResourceId = filter.value;
+        let visibleCount = 0;
+        rows.forEach(row=>{
+          row.hidden = assignmentResourceId !== '' && row.dataset.resourceId !== assignmentResourceId;
+          if(!row.hidden) visibleCount++;
+        });
+        count.textContent = String(visibleCount);
+        empty.hidden = visibleCount > 0;
+        if(!visibleCount) empty.querySelector('.rp-empty').textContent = assignmentResourceId
+          ? 'ไม่มี Assignment ของ Resource นี้ในช่วงที่เลือก'
+          : 'ไม่มี Assignment ในช่วงที่เลือก';
+      };
+      filter.addEventListener('change',applyFilter);
+      applyFilter();
     }
     function renderResources(){
       if(!resources.length) return '<div class="rp-empty">ยังไม่มีข้อมูล Resource Master</div>';
       return `<table class="rp-table"><thead><tr><th>Code</th><th>Name</th><th>Type</th><th class="num">Capacity</th><th>Unit</th><th class="num">Cost/Day</th><th>Active</th><th>Notes</th>${viewOnly?'':'<th></th>'}</tr></thead><tbody>${resources.map(item=>`<tr class="${item.is_active===false?'rp-inactive':''}"><td><b>${esc(item.resource_code)}</b></td><td class="rp-cell-wrap">${esc(item.name)}</td><td><span class="rp-type">${esc(item.resource_type)}</span></td><td class="num">${fmt(item.capacity)}</td><td>${esc(item.unit)}</td><td class="num">${fmt(item.daily_cost)}</td><td>${item.is_active===false?'No':'Yes'}</td><td class="rp-cell-wrap">${esc(item.notes)}</td>${viewOnly?'':`<td><div class="actions"><button class="icon-btn rp-edit-resource" data-id="${esc(item.id)}">แก้ไข</button><button class="icon-btn rp-delete-resource" data-id="${esc(item.id)}">ลบ</button></div></td>`}</tr>`).join('')}</tbody></table>`;
     }
     function bindEvents(){
+      bindAssignmentFilter();
+      bindOverloadPopups();
       document.getElementById('rpApplyRange').addEventListener('click',()=>{
         const start = document.getElementById('rpRangeStart').value, end = document.getElementById('rpRangeEnd').value;
         if(!start || !end || end < start){ showToast('ช่วงวันที่ไม่ถูกต้อง',true); return; }

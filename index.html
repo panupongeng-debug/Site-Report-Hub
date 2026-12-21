@@ -726,7 +726,11 @@
   .tv-pkg-input{width:64px;}
   .tv-disc-input{width:64px;}
   .tv-wbsdisc-input{width:150px;}
-  .tv-area-input{width:64px;}
+  .tv-area-field{display:grid;grid-template-columns:minmax(0,1fr);}
+  .tv-area-input,.tv-area-preview{grid-area:1/1;width:100%;font:inherit;}
+  .tv-area-input:not(:focus){opacity:0;}
+  .tv-area-preview{padding:4px 6px;border:1px solid var(--border);border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;pointer-events:none;background:#fff;}
+  .tv-area-input:focus + .tv-area-preview{visibility:hidden;}
   .tv-status-input{width:110px;}
   .tv-start-input, .tv-end-input, .tv-forecast-start-input, .tv-forecast-end-input{width:118px;}
   .tv-save-btn{font-size:12px;font-weight:700;padding:4px 10px;border-radius:6px;border:1px solid var(--border);background:#fff;cursor:pointer;}
@@ -994,7 +998,7 @@
 <script src="engineering-document-v2.js"></script>
 <script src="ms-project-gantt.js"></script>
 <script src="project-scurve.js"></script>
-<script src="resource-planning.js?v=20261221-6"></script>
+<script src="resource-planning.js?v=20261221-8"></script>
 <script>
   // Safety Finding — รูปที่อัพโหลดไว้ก่อนหน้า (คอลัมน์ photo_urls เดิม) ให้ถือว่าอยู่ในหมวด Open Picture
   // ใช้เฉพาะกรณีที่ยังไม่มีข้อมูลใน photo_urls_open / photo_urls_close (เรคคอร์ดเก่าที่ยังไม่เคยแก้ไข)
@@ -1195,6 +1199,7 @@
       .view-only-mode .tv-wbsdisc-input {
         pointer-events: none !important; opacity: .6 !important; background: #f1f5f9 !important;
       }
+      .view-only-mode .tv-area-preview { background: #f1f5f9; }
       .view-only-mode-banner {
         position: sticky; top: 0; z-index: 9999; background: #FEF3C7; color: #92400E;
         font-size: 13px; font-weight: 600; text-align: center; padding: 6px 10px;
@@ -5839,7 +5844,7 @@
         let lastFiltered = [];
         const schCollapsed = new Set();
         const schExpandedSub = new Set(); // task_code ที่กำลังเปิดดู Sub Activities
-        const schFilters = { pkg:'all', disc:'all', wbsDisc:'all', area:'all', statusSet: new Set(['Not Started','In Progress','Completed','Delay']), q:'', groupBy1:'area', groupBy2:'wbs_discipline', sortBy:'task_code' };
+        const schFilters = { pkg:'all', disc:'all', wbsDisc:'all', area:'all', statusSet: new Set(['Not Started','In Progress','Completed','Delay']), q:'', groupBy1:'package', groupBy2:'area', sortBy:'task_code' };
         const ALL_STATUS_OPTS = ['Not Started','In Progress','Completed','Delay'];
         function isRowDelayed(r){
           if(r.status_code === 'Completed') return false;
@@ -6173,10 +6178,11 @@
                 </div>
               </div>
               <div class="fld"><label>ค้นหา</label><input type="text" id="schSearch" placeholder="Task code / ชื่องาน / Sub Activity..." style="width:190px;"></div>
-              <div class="fld"><label>จัดกลุ่มหลัก</label><select id="schGroupBy1"><option value="package">Package</option><option value="discipline">Phase</option><option value="wbs_discipline">Discipline (หมวดงานหลัก)</option><option value="area" selected>Area (Activity Group)</option><option value="none">ไม่จัดกลุ่ม</option></select></div>
-              <div class="fld"><label>จัดกลุ่มย่อย</label><select id="schGroupBy2"><option value="none">ไม่มี</option><option value="package">Package</option><option value="discipline">Phase</option><option value="wbs_discipline" selected>Discipline (หมวดงานหลัก)</option><option value="area">Area (Activity Group)</option></select></div>
+              <div class="fld"><label>จัดกลุ่มหลัก</label><select id="schGroupBy1"><option value="package" selected>Package</option><option value="discipline">Phase</option><option value="wbs_discipline">Discipline (หมวดงานหลัก)</option><option value="area">Area (Activity Group)</option><option value="none">ไม่จัดกลุ่ม</option></select></div>
+              <div class="fld"><label>จัดกลุ่มย่อย</label><select id="schGroupBy2"><option value="none">ไม่มี</option><option value="package">Package</option><option value="discipline">Phase</option><option value="wbs_discipline">Discipline (หมวดงานหลัก)</option><option value="area" selected>Area (Activity Group)</option></select></div>
               <div class="fld"><label>เรียงลำดับ</label><select id="schSortBy"><option value="sort_order">ค่าเริ่มต้น (นำเข้า)</option><option value="task_code" selected>Activity ID</option><option value="start_date">Start Date</option><option value="end_date">Finish Date</option></select></div>
               <div class="fld"><label>แผนฐาน</label><select id="schPlanModeSelect"><option value="plan" selected>Plan</option><option value="forecast">Forecast Plan</option></select></div>
+              <button class="gantt-sub-toggle-all" id="schToggleAllSubGroups" type="button" aria-controls="schGanttHost">พับกลุ่มย่อยทั้งหมด</button>
               <button class="gantt-sub-toggle-all" id="schToggleAllSub" type="button">แสดง Sub Activities ทั้งหมด</button>
               <div class="gantt-zoom-row">
                 <button class="gantt-zoom-btn" data-zoom="day">วัน</button>
@@ -6234,6 +6240,21 @@
             }
             return { key:k, label: labelFor(k1,k), rows: rowsArr, children };
           });
+        }
+
+        function allSubGroupsExpanded(groups){
+          return groups.every(group=>!group.children || (
+            !schCollapsed.has(group.key) && group.children.every(child=>!schCollapsed.has(child.key))
+          ));
+        }
+
+        function updateToggleAllSubGroupsBtn(groups){
+          const button = document.getElementById('schToggleAllSubGroups');
+          const hasSubGroups = groups.some(group=>group.children?.length);
+          const expanded = hasSubGroups && allSubGroupsExpanded(groups);
+          button.hidden = schViewMode !== 'gantt';
+          button.disabled = !hasSubGroups;
+          button.textContent = expanded ? 'พับกลุ่มย่อยทั้งหมด' : 'แสดงกลุ่มย่อยทั้งหมด';
         }
 
         function buildTicks(pxPerDay){
@@ -7306,7 +7327,7 @@
 
         let tvSortKey = 'task_code';
         let tvSortDirection = 1;
-        const tvColumnWidths = [170,260,120,110,160,110,130,100,110,130,130,150,150,110];
+        const tvColumnWidths = [170,260,120,110,160,180,130,100,110,130,130,150,150,110];
         const TV_TABLE_COLUMNS = [
           { label:'Activity ID', key:'task_code', selector:'.tv-code-input', type:'text' },
           { label:'ชื่องาน', key:'task_name', selector:'.tv-name-input', type:'text' },
@@ -7341,13 +7362,14 @@
             const subRows = subActByTask.get(r.task_code) || [];
             const rollup = subRows.length ? rollupPoc(subRows) : null;
             const pct = rollup===null ? Number(r.progress_pct)||0 : Math.round(rollup*100)/100;
+            const area = escapeHtml(r.area||'');
             return `<tr data-code="${escapeHtml(r.task_code)}" data-orig-status="${escapeHtml(r.status_code||'')}">
               <td><input type="text" class="tv-input tv-code-input" value="${escapeHtml(r.task_code)}"></td>
               <td><input type="text" class="tv-input tv-name-input" value="${escapeHtml(r.task_name||'')}"></td>
               <td><input type="text" class="tv-input tv-pkg-input" list="tvPkgList" value="${escapeHtml(r.package||'')}"></td>
               <td><input type="text" class="tv-input tv-disc-input" list="tvDiscList" value="${escapeHtml(r.discipline||'')}"></td>
               <td><select class="tv-input tv-wbsdisc-input">${wbsOptsHtml(r.wbs_discipline||'', r.package||'')}</select></td>
-              <td><input type="text" class="tv-input tv-area-input" list="tvAreaList" value="${escapeHtml(r.area||'')}"></td>
+              <td><div class="tv-area-field"><input type="text" class="tv-input tv-area-input" aria-label="Area" list="tvAreaList" value="${area}"><span class="tv-area-preview" aria-hidden="true">${area}</span></div></td>
               <td>${delayed?'<span class="tv-status-dot" style="background:#DC2626" title="Delay — เลยกำหนดแล้วแต่ยังไม่เสร็จ"></span>':''}<select class="tv-input tv-status-input">${statusOptsHtml(r.status_code||'Not Started')}</select></td>
               <td><input type="number" class="tv-input tv-weight" step="0.0001" min="0" value="${Number(r.weight_factor)||0}"></td>
               <td><input type="number" class="tv-input tv-progress" step="0.01" min="0" max="100" value="${pct}" title="${subRows.length?'คำนวณจาก Sub Activities':'% ความคืบหน้า'}" ${subRows.length?'disabled':''}></td>
@@ -7402,7 +7424,11 @@
           }
           tbody.querySelectorAll('tr[data-code]').forEach(tr=>{ tr._tvOriginalDraft = readDraft(tr); });
           host.querySelectorAll('.tv-input').forEach(input=>{
-            const update = ()=> updateSaveAllState();
+            const areaPreview = input.matches('.tv-area-input') ? input.nextElementSibling : null;
+            const update = ()=>{
+              if(areaPreview) areaPreview.textContent = input.value;
+              updateSaveAllState();
+            };
             input.addEventListener('input',update);
             input.addEventListener('change',update);
           });
@@ -7979,10 +8005,11 @@
           updateToggleAllSubBtn();
           lastFiltered = filtered;
 
+          const groups = schViewMode === 'gantt' ? buildGroups(filtered) : [];
+          updateToggleAllSubGroupsBtn(groups);
           if(schViewMode === 'table'){ renderTableView(filtered); return; }
           if(schViewMode === 'scurve'){ renderSCurve(filtered); return; }
 
-          const groups = buildGroups(filtered);
           const ticks = buildTicks(pxPerDay);
           const todayIso = schStatusDate || todayISO();
           const todayOff = dayOffset(todayIso);
@@ -8640,6 +8667,19 @@
             document.querySelectorAll('.gantt-zoom-btn[data-zoom]').forEach(b=>b.classList.toggle('active', b===btn));
             renderGantt();
           });
+        });
+        document.getElementById('schToggleAllSubGroups').addEventListener('click', ()=>{
+          const groups = buildGroups(lastFiltered);
+          const collapse = allSubGroupsExpanded(groups);
+          groups.forEach(group=>{
+            if(!group.children) return;
+            if(!collapse) schCollapsed.delete(group.key);
+            group.children.forEach(child=>{
+              if(collapse) schCollapsed.add(child.key);
+              else schCollapsed.delete(child.key);
+            });
+          });
+          renderGantt();
         });
         document.getElementById('schToggleAllSub').addEventListener('click', ()=>{
           const codes = Array.from(subActByTask.keys());

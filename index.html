@@ -6124,7 +6124,7 @@
         }
         function computeKpi(rows){
           const total = rows.length;
-          const msCount = rows.filter(r=>r.is_milestone).length;
+          const msCount = rows.filter(r=>r.is_milestone || isOneDayActivity(r)).length;
           const completedCount = rows.filter(r=>r.status_code==='Completed').length;
           const inProgCount = rows.filter(r=>r.status_code==='In Progress').length;
           const notStartedCount = rows.filter(r=>r.status_code==='Not Started').length;
@@ -6296,8 +6296,12 @@
           const end = useForecast ? (forecastEnd || r.end_date) : (r.end_date || r.forecast_end_date || null);
           return { start, end };
         }
+        function isOneDayActivity(r, mode=schPlanMode){
+          const plan = effectivePlanDates(r, mode);
+          return !!plan.start && plan.start === plan.end;
+        }
         function progressX(r, pxPerDay, todayLeft){
-          if(r.is_milestone){
+          if(r.is_milestone || isOneDayActivity(r)){
             const plan = effectivePlanDates(r, schPlanMode);
             const d = plan.end || plan.start || r.end_date || r.start_date;
             if(!d) return todayLeft;
@@ -8052,7 +8056,7 @@
               const left = Math.max(0, Math.min(startX, timelineWidth - approxW));
               return `<div class="gantt-bar-name" style="left:${left}px;">${escapeHtml(nm)}</div>`;
             }
-            if(r.is_milestone){
+            if(r.is_milestone || isOneDayActivity(r)){
               const d = planDates.end || planDates.start || r.end_date || r.start_date;
               if(d){ const left = dayOffset(d)*pxPerDay;
                 bar = `<div class="gantt-milestone" data-code="${escapeHtml(r.task_code)}" style="left:${left}px;background:#F59E0B;" title="${titleAttr}"></div>` + barNameHtml(left + 10);

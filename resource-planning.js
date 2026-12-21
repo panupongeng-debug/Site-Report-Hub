@@ -293,7 +293,7 @@
           <div><h2>Resource Planning</h2><p>วางแผนกำลังคน เครื่องจักร และผู้รับเหมา พร้อมตรวจ Capacity แบบรายวัน</p></div>
           <div class="rp-actions">${viewOnly?'':`<button class="rp-btn primary" id="rpAddAssignment">+ Assign Resource</button><button class="rp-btn" id="rpAddResource">+ New Resource</button><button class="rp-btn" id="rpImportExcel">Import Excel</button><button class="rp-btn" id="rpExportExcel">Export Excel</button><input id="rpImportFile" type="file" accept=".xlsx,.xls" hidden>`}</div>
         </div>
-        ${viewOnly?'':'<div class="rp-import-note">Excel ใช้ 2 ชีต: <b>Resources</b> และ <b>Assignments</b> · เพิ่ม/แก้ไขโดยกรอกข้อมูล · ลบแถวโดยใส่ <b>DELETE</b> ในคอลัมน์ <b>Action</b> · คง ID เดิมเพื่ออัปเดตข้อมูล</div>'}
+        ${viewOnly?'':'<div class="rp-import-note">Excel ใช้ 2 ชีต: <b>Resources</b> และ <b>Assignments</b> · เพิ่ม/แก้ไขโดยกรอกข้อมูล · ลบแถวโดยใส่ <b>DELETE</b> ในคอลัมน์ <b>Action</b> · Resources ระบุด้วย <b>Resource Code</b> (เปลี่ยน Code = เพิ่ม Resource ใหม่) · Assignments คง ID เดิมเพื่ออัปเดตข้อมูล</div>'}
         <div class="rp-toolbar">
           <div class="rp-field"><label>Start</label><input id="rpRangeStart" type="date" value="${esc(rangeStart)}"></div>
           <div class="rp-field"><label>End</label><input id="rpRangeEnd" type="date" value="${esc(rangeEnd)}"></div>
@@ -512,7 +512,7 @@
       if(!xlsx){ showToast('ไม่พบไลบรารี Excel',true); return; }
       const workbook = xlsx.utils.book_new();
       const resourceRows = resources.map(item=>({
-        Action:'',ID:item.id,'Resource Code':item.resource_code,Name:item.name,Type:item.resource_type,
+        Action:'','Resource Code':item.resource_code,Name:item.name,Type:item.resource_type,
         'Capacity/Day':item.capacity,Unit:item.unit,'Cost/Day':item.daily_cost,Active:item.is_active!==false?'Yes':'No',
         'Sort Order':item.sort_order,Notes:item.notes || ''
       }));
@@ -526,7 +526,7 @@
         const sheet = xlsx.utils.json_to_sheet(rows, {header:headers});
         xlsx.utils.book_append_sheet(workbook,sheet,name);
       };
-      append('Resources',resourceRows,['Action','ID','Resource Code','Name','Type','Capacity/Day','Unit','Cost/Day','Active','Sort Order','Notes']);
+      append('Resources',resourceRows,['Action','Resource Code','Name','Type','Capacity/Day','Unit','Cost/Day','Active','Sort Order','Notes']);
       append('Assignments',assignmentRows,['Action','ID','Resource Code','Task Code','Activity Name','Start Date','End Date','Quantity/Day','Status','Notes']);
       xlsx.writeFile(workbook,'resource_planning_database_' + todayIso() + '.xlsx');
       showToast('Export Excel แล้ว');

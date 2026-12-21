@@ -59,7 +59,8 @@
           const peak = dailyLoads.length ? Math.max(...dailyLoads.map(day=>day?.quantity ?? 0)) : 0;
           const overloadDays = capacity > 0 ? dailyLoads.filter(day=>day && day.quantity > capacity + 1e-9) : [];
           const dailyTotals = dates.map((date,index)=>({date, quantity:dailyLoads[index]?.quantity ?? 0}));
-          return {week, peak, capacity, overloaded:overloadDays.length > 0, overloadDays, dailyTotals};
+          const loadDays = dailyLoads.filter(day=>day && day.assignments.length);
+          return {week, peak, capacity, overloaded:overloadDays.length > 0, overloadDays, loadDays, dailyTotals};
         });
         return {resource, values};
       })
@@ -74,7 +75,8 @@
     const totals = new Map((value.dailyTotals || []).map(day=>[day.date, day.quantity]));
     const rows = new Map();
     const seen = new Set();
-    value.overloadDays.forEach(day=>day.assignments.forEach(item=>{
+    const sourceDays = value.overloaded ? value.overloadDays : (value.loadDays || []);
+    sourceDays.forEach(day=>day.assignments.forEach(item=>{
       const code = item.task_code?.trim();
       const key = code ? 'task:' + code : 'assignment:' + item.id;
       const name = item.activity_name || code || '-';
@@ -326,7 +328,7 @@
     .rp-matrix>thead>tr>th:first-child,.rp-matrix>tbody>tr>td:first-child{position:sticky;left:0;background:#fff;z-index:2;min-width:180px}.rp-util{min-width:86px;text-align:center!important;border-left:1px solid #EEF1F4}.rp-util.good{background:#F0FDF4;color:#166534}.rp-util.near{background:#FFFBEB;color:#92400E}.rp-util.over{background:#FEF2F2;color:#B91C1C;font-weight:800}.rp-util small{display:block;font-size:9px;color:inherit;opacity:.78}
     .rp-overload-trigger{display:block;width:100%;padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:help}
     .rp-overload-popup{position:fixed;inset:auto;margin:0;box-sizing:border-box;width:460px;max-width:calc(100% - 16px);max-height:min(360px,var(--rp-popup-space,calc(100vh - 16px)));overflow:auto;overscroll-behavior:contain;padding:12px;border:1px solid #FCA5A5;border-radius:8px;box-shadow:0 6px 20px #0F172A26;background:#fff;color:var(--ink);font:12px/1.45 var(--body);text-align:left;white-space:normal;overflow-wrap:anywhere}
-    .rp-overload-popup h4{margin:0;color:#B91C1C;font-size:13px}.rp-overload-day{display:flex;justify-content:space-between;gap:8px;margin-top:8px;padding-top:6px;border-top:1px solid #FEE2E2}.rp-overload-popup ul{margin:3px 0 0;padding-inline-start:18px}.rp-overload-popup li+li{margin-top:3px}
+    .rp-overload-popup h4{margin:0;color:#B91C1C;font-size:13px}.rp-overload-day{display:flex;justify-content:space-between;gap:8px;margin-top:8px;padding-top:6px;border-top:1px solid #FEE2E2}.rp-overload-popup ul{margin:3px 0 0;padding-inline-start:18px}.rp-overload-popup.calm{border-color:#CBD5E1}.rp-overload-popup.calm h4{color:var(--charcoal)}.rp-overload-popup.calm .rp-overload-day{border-top-color:#E2E8F0}.rp-overload-popup li+li{margin-top:3px}
     .rp-overload-action{padding:0;border:0;background:none;color:#1E40AF;font:inherit;text-decoration:underline;cursor:pointer}.rp-overload-action+.rp-overload-action{margin-inline-start:8px}
     .rp-overload-gantt{width:100%;margin-top:8px;border-collapse:collapse;table-layout:fixed;font-size:11px}
     .rp-overload-gantt caption{text-align:left;font-weight:700;margin-bottom:4px}
@@ -451,7 +453,7 @@
           <div class="rp-kpi"><b>฿${fmt(plannedCost)}</b><span>Estimated Resource Cost</span></div>
         </div>
         <div class="rp-card">
-          <div class="rp-card-head"><h3>Weekly Capacity — Peak per Day</h3><span class="rp-note">แดง = เกิน Capacity (ชี้หรือคลิกเพื่อดูงาน) · เหลือง = ใช้ตั้งแต่ 80%</span></div>
+          <div class="rp-card-head"><h3>Weekly Capacity — Peak per Day</h3><span class="rp-note">ชี้หรือคลิกช่องเพื่อดูงาน · แดง = เกิน Capacity · เหลือง = ใช้ตั้งแต่ 80%</span></div>
           <div class="rp-scroll">${renderMatrix(summary)}</div>
         </div>
         <div class="rp-card">
@@ -474,9 +476,10 @@
           ${values.map((value,weekIndex)=>{
             const ratio = value.capacity > 0 ? value.peak / value.capacity : 0;
             const label = `${fmt(value.peak)} / ${fmt(value.capacity)}<small>${Math.round(ratio*100)}%</small>`;
-            if(!value.overloaded) return `<td class="rp-util ${ratio >= .8 ? 'near' : 'good'}">${label}</td>`;
+            const status = value.overloaded ? 'over' : ratio >= .8 ? 'near' : 'good';
             const popupId = `rpOverload-${rowIndex}-${weekIndex}`;
-            return `<td class="rp-util over" data-resource-id="${esc(resource.id)}"><button type="button" class="rp-overload-trigger" aria-controls="${popupId}" aria-expanded="false" aria-label="${esc(`ดูงานที่เกิน Capacity: ${resource.name} (${value.week.start} ถึง ${value.week.end}) — ${fmt(value.peak)} / ${fmt(value.capacity)}`)}">${label}</button>${renderOverloadPopup(popupId,resource,value,taskCodes)}</td>`;
+            const ariaLabel = `${value.overloaded ? 'ดูงานที่เกิน Capacity' : 'ดูงานตามแผน'}: ${resource.name} (${value.week.start} ถึง ${value.week.end}) — ${fmt(value.peak)} / ${fmt(value.capacity)}`;
+            return `<td class="rp-util ${status}" data-resource-id="${esc(resource.id)}"><button type="button" class="rp-overload-trigger" aria-controls="${popupId}" aria-expanded="false" aria-label="${esc(ariaLabel)}">${label}</button>${renderOverloadPopup(popupId,resource,value,taskCodes)}</td>`;
           }).join('')}
         </tr>`).join('');
       return `<table class="rp-table rp-matrix"><thead><tr><th>Resource</th>${header}</tr></thead><tbody>${body}</tbody></table>`;
@@ -502,11 +505,17 @@
     }
     function renderOverloadPopup(id,resource,value,taskCodes){
       const unit = esc(resource.unit);
-      return `<div id="${id}" class="rp-overload-popup" popover="auto" tabindex="0" role="region" aria-label="งานตามแผนในวันที่เกิน Capacity">
-        <h4>${esc(resource.name)} — งานตามแผนในวันที่เกิน Capacity</h4>
+      const title = value.overloaded ? 'งานตามแผนในวันที่เกิน Capacity' : `งานตามแผน ${value.week.start} ถึง ${value.week.end}`;
+      const days = value.overloaded ? value.overloadDays : (value.loadDays || []);
+      if(!days.length) return `<div id="${id}" class="rp-overload-popup calm" popover="auto" tabindex="0" role="region" aria-label="${esc(title)}">
+        <h4>${esc(resource.name)} — ${esc(title)}</h4>
+        <div class="rp-note">ไม่มีงานตามแผนในสัปดาห์นี้</div>
+      </div>`;
+      return `<div id="${id}" class="rp-overload-popup${value.overloaded?'':' calm'}" popover="auto" tabindex="0" role="region" aria-label="${esc(title)}">
+        <h4>${esc(resource.name)} — ${esc(title)}</h4>
         ${renderOverloadGantt(value)}
         ${viewOnly?'':'<div class="rp-note">กดชื่อ Activity ใน Gantt เพื่อแก้จำนวนรายวัน · กดที่จำนวนด้านล่างเพื่อแก้ไข Assignment</div>'}
-        ${value.overloadDays.map(day=>`
+        ${days.map(day=>`
           <div class="rp-overload-day"><b><time datetime="${esc(day.date)}">${esc(day.date)}</time></b><span>${fmt(day.quantity)} / ${fmt(value.capacity)} ${unit}</span></div>
           <ul>${day.assignments.map(item=>{
             const activity = item.activity_name || item.task_code || '-';
@@ -522,7 +531,7 @@
     function bindOverloadPopups(){
       const matrix = container.querySelector('.rp-matrix');
       if(!matrix) return;
-      matrix.querySelectorAll('.rp-util.over').forEach(cell=>{
+      matrix.querySelectorAll('td.rp-util[data-resource-id]').forEach(cell=>{
         const trigger = cell.querySelector('.rp-overload-trigger');
         const popup = cell.querySelector('.rp-overload-popup');
         const close = ()=>{

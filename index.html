@@ -6446,6 +6446,7 @@
               </span>
               <button class="gantt-io-btn" id="schSnapProgressBtn" type="button" title="บันทึกภาพรวม %Progress ของวันนี้เข้า Progress History (สำหรับกราฟ S-Curve) — กดเองเมื่อต้องการเก็บ snapshot">💾 อัพเดท Progress</button>
               <button class="gantt-io-btn gantt-io-btn-add" id="schAddTaskBtn" type="button" title="เพิ่ม Activity (Task) ใหม่เข้าตารางงาน">➕ เพิ่ม Activity ใหม่</button>
+              <button class="gantt-io-btn" id="schPrintBtn" type="button" title="พิมพ์ Gantt chart ตามตัวกรอง/มุมมองปัจจุบัน — กระดาษ A3 แนวนอน">🖨️ Print A3</button>
               <button class="gantt-io-btn" id="schExportExcelBtn" type="button" title="ส่งออก Excel 1 ไฟล์: Schedule และ Sub Activities">⬇ Export Excel</button>
               <button class="gantt-io-btn" id="schImportBtn" type="button" title="นำเข้าข้อมูลจาก Excel (Schedule และ Sub Activities)">⬆ Import Excel</button>
               <button class="gantt-io-btn" id="schReplaceImportBtn" type="button" title="ลบข้อมูล Gantt เดิมทั้งหมด แล้วนำเข้า Excel 1 ไฟล์แทน">♻️ Replace All with Excel</button>
@@ -9284,6 +9285,94 @@
         });
 
         document.getElementById('schExportExcelBtn').addEventListener('click', ()=> exportXlsxFile(lastFiltered));
+        document.getElementById('schPrintBtn').addEventListener('click', printGanttA3);
+        function printGanttA3(){
+          if(schViewMode !== 'gantt'){ setSchViewMode('gantt'); renderGantt(); }
+          const split = document.querySelector('#schGanttHost .gantt-split');
+          if(!split){ showToast('ไม่มี Gantt chart ให้พิมพ์', true); return; }
+          const win = window.open('', '_blank');
+          if(!win){ showToast('เบราว์เซอร์บล็อกหน้าต่างพิมพ์ — กรุณาอนุญาต Pop-up', true); return; }
+
+          // ตัดแกนเวลาให้เหลือเฉพาะช่วงที่มีแท่งงาน/ป้ายกำกับ (เริ่มที่เส้นแบ่งเวลาก่อนหน้า) เพื่อให้พอดีหน้ากระดาษ
+          const timeline = split.querySelector('.gantt-timeline');
+          let minX = Infinity, maxX = -Infinity;
+          timeline.querySelectorAll('.gantt-bar,.gantt-milestone,.gantt-summary-bar,.gantt-summary-dates,.gantt-bar-name,.gantt-lookahead-zone,.gantt-header-timeline .gantt-today').forEach(el=>{
+            const isMs = el.classList.contains('gantt-milestone');
+            minX = Math.min(minX, el.offsetLeft - (isMs ? 10 : 0));
+            maxX = Math.max(maxX, el.offsetLeft + el.offsetWidth + (isMs ? 10 : 0));
+          });
+          if(!Number.isFinite(minX)){ minX = 0; maxX = timeline.offsetWidth; }
+          let tickLeft = 0;
+          timeline.querySelectorAll('.gantt-header-timeline .gantt-month-line').forEach(line=>{
+            if(line.offsetLeft <= minX && line.offsetLeft > tickLeft) tickLeft = line.offsetLeft;
+          });
+          const cropLeft = Math.max(0, tickLeft);
+          const cropWidth = Math.min(timeline.offsetWidth, maxX + 24) - cropLeft;
+          const dataWidth = split.querySelector('.gantt-data').scrollWidth;
+          const pageWidthPx = (420 - 16) * 96 / 25.4; // A3 แนวนอน หักขอบ 8mm ซ้าย/ขวา
+          const scale = Math.min(1.5, pageWidthPx / (dataWidth + cropWidth + 4));
+
+          const clone = split.cloneNode(true);
+          clone.querySelectorAll('input').forEach(input=>{
+            if(input.type === 'checkbox' || input.type === 'radio'){ if(input.checked) input.setAttribute('checked',''); }
+            else input.setAttribute('value', input.value);
+          });
+          clone.querySelector('.gantt-chart-scroll').style.width = cropWidth + 'px';
+          clone.querySelector('.gantt-timeline').style.marginLeft = -cropLeft + 'px';
+          clone.querySelectorAll('.gantt-header-timeline .gantt-month-label').forEach(label=>{
+            if(parseFloat(label.style.left) < cropLeft) label.remove();
+          });
+
+          const sel = id=>{ const el = document.getElementById(id); return el && el.selectedOptions[0] ? el.selectedOptions[0].text : ''; };
+          const info = [
+            ['Package', sel('schPkg')], ['Phase', sel('schDisc')], ['Discipline', sel('schWbsDisc')], ['Area', sel('schArea')],
+            ['Status', document.getElementById('schStatusBtn').textContent.replace('▾','').trim()],
+            ['ค้นหา', schFilters.q], ['แผนฐาน', sel('schPlanModeSelect')], ['วันที่ / เส้น Progress', schStatusDate || todayISO()]
+          ].filter(([,v])=> v && v !== 'ทั้งหมด');
+          const la = schLookAhead ? lookAheadRange() : null;
+          const title = la ? `2 Week Look Ahead — ${schShortDate(la.start)} ถึง ${schShortDate(la.end)}` : 'Project Schedule — Gantt Chart';
+          const jobNo = (document.querySelector('.sidebar-jobno .value')?.textContent || '').trim();
+          const styles = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]')).map(el=>el.outerHTML).join('\n');
+          const legend = document.querySelector('.gantt-legend')?.cloneNode(true);
+          legend?.querySelectorAll('.gantt-legend-hint, #schStatusDateToday').forEach(el=>el.remove());
+          legend?.querySelectorAll('input').forEach(input=> input.replaceWith(document.createTextNode(input.value)));
+
+          win.document.open();
+          win.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><base href="${escapeHtml(location.href)}"><title>${escapeHtml(title)}</title>${styles}
+            <style>
+              @page{size:A3 landscape;margin:8mm;}
+              html,body{margin:0 !important;padding:0 !important;background:#fff !important;display:block !important;min-width:0 !important;}
+              *{-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important;}
+              .print-sheet{zoom:${scale.toFixed(3)};padding:0;}
+              .print-head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-bottom:6px;font-family:var(--body);}
+              .print-head h1{font-size:18px;margin:0;color:var(--ink);}
+              .print-head .meta{font-size:11px;color:var(--muted);}
+              .print-head .meta b{color:var(--ink);}
+              .print-sheet .gantt-legend{margin:0 0 6px;}
+              .print-sheet .gantt-split{display:flex !important;width:max-content;border-radius:0;overflow:visible;}
+              .print-sheet .gantt-scroll{max-height:none !important;overflow:hidden !important;}
+              .print-sheet .gantt-data-scroll{flex:0 0 auto;width:auto !important;}
+              .print-sheet .gantt-chart-scroll{flex:0 0 auto;border-left:1px solid var(--border);}
+              .print-sheet .gantt-header-label,.print-sheet .gantt-header-timeline{position:relative !important;}
+              .print-sheet .gantt-col-resizer,.print-sheet .gantt-save-btn,.print-sheet .gantt-task-del-btn,.print-sheet .gantt-sub-toggle,
+              .print-sheet .sa-actions,.print-sheet .sa-footer button{display:none !important;}
+              .print-sheet input{border:none !important;background:transparent !important;box-shadow:none !important;}
+              .print-sheet .gantt-label,.print-sheet .gantt-row{break-inside:avoid;}
+            </style></head><body>
+            <div class="print-sheet">
+              <div class="print-head">
+                <div><h1>${escapeHtml(title)}</h1><div class="meta">${info.map(([k,v])=>`${escapeHtml(k)}: <b>${escapeHtml(v)}</b>`).join(' · ')}</div></div>
+                <div class="meta">${jobNo ? `Job No. <b>${escapeHtml(jobNo)}</b> · ` : ''}จำนวน <b>${lastFiltered.length}</b> Activities · พิมพ์เมื่อ ${escapeHtml(new Date().toLocaleString('th-TH'))}</div>
+              </div>
+              ${legend ? legend.outerHTML : ''}
+              ${clone.outerHTML}
+            </div>
+          </body></html>`);
+          win.document.close();
+          const doPrint = ()=>{ win.focus(); win.print(); };
+          win.onafterprint = ()=> win.close();
+          win.addEventListener('load', ()=>{ (win.document.fonts ? win.document.fonts.ready : Promise.resolve()).then(()=> setTimeout(doPrint, 200)); });
+        }
         const schImportFile = document.getElementById('schImportFile');
         document.getElementById('schImportBtn').addEventListener('click', ()=>{
           delete schImportFile.dataset.replaceAll;

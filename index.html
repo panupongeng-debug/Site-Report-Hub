@@ -794,6 +794,10 @@
   .gantt-header-timeline{position:sticky;top:0;background:#F5F7FA;z-index:3;border-bottom:1px solid var(--border);overflow:hidden;}
   .gantt-month-label{position:absolute;top:0;height:100%;display:flex;align-items:center;font-size:11px;font-weight:700;color:var(--muted);padding-left:6px;border-left:1px solid #E5E8EB;box-sizing:border-box;}
   .gantt-month-line{position:absolute;top:0;bottom:0;width:1px;background:#EEF1F4;}
+  /* เส้นแนวตั้งจางๆ ตามช่วงเวลาบนแกน วางทับแถวแต่ไม่รับ mouse event */
+  .gantt-vgrid-layer{position:absolute;left:0;right:0;bottom:0;pointer-events:none;}
+  .gantt-vgrid{position:absolute;top:0;bottom:0;width:1px;background:rgba(100,116,139,.10);}
+  .gantt-vgrid.strong{background:rgba(100,116,139,.22);}
   .gantt-bar{position:absolute;top:11px;height:18px;border-radius:5px;box-shadow:0 1px 2px rgba(0,0,0,.12);cursor:pointer;}
   .gantt-bar .lbl{position:absolute;left:calc(100% + 6px);top:50%;transform:translateY(-50%);font-size:11px;color:var(--muted);white-space:nowrap;}
   .gantt-milestone{position:absolute;top:12px;width:16px;height:16px;transform:translateX(-8px) rotate(45deg);border-radius:3px;box-shadow:0 1px 2px rgba(0,0,0,.12);cursor:pointer;}
@@ -8669,6 +8673,7 @@
             }
           });
 
+          const gridHtml = ticks.filter(m=>m.left>0).map(m=>`<i class="gantt-vgrid${m.strong?' strong':''}" style="left:${m.left}px;"></i>`).join('');
           const ticksHtml = ticks.map(m=>`<div class="gantt-month-line${m.strong?'':' minor'}" style="left:${m.left}px;"></div><div class="gantt-month-label${m.strong?'':' minor'}" style="left:${m.left}px;">${escapeHtml(m.label)}</div>`).join('');
 
           let progressLineSvg = '';
@@ -8703,6 +8708,7 @@
                   <div class="gantt-header-timeline" style="height:${HEADER_H}px;">${ticksHtml}${todaySegHtml}</div>
                   ${nonWorkHtml ? `<div class="gantt-nonwork-layer" style="top:${HEADER_H}px;">${nonWorkHtml}</div>` : ''}
                   ${timelineRowsHtml}
+                  <div class="gantt-vgrid-layer" style="top:${HEADER_H}px;" aria-hidden="true">${gridHtml}</div>
                   ${progressLineSvg}
                 </div>
               </div>

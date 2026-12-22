@@ -710,6 +710,11 @@
   }
   .gantt-io-btn:hover{background:#F1F3F5;}
   .gantt-io-btn.active{background:var(--progress);color:#fff;border-color:var(--progress);}
+  .gantt-lookahead-ctl{display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border:1px solid #C7D2FE;border-radius:8px;background:#EEF2FF;}
+  .gantt-lookahead-ctl[hidden]{display:none;}
+  .gantt-lookahead-ctl select{font-size:11.5px;padding:2px 4px;border:1px solid var(--border);border-radius:5px;background:#fff;}
+  .gantt-lookahead-zone{position:absolute;top:0;bottom:0;background:rgba(99,102,241,.10);border-left:2px solid #6366F1;}
+  .gantt-lookahead-zone.wk2{background:rgba(99,102,241,.05);border-left:1px dashed #6366F1;border-right:2px solid #6366F1;}
   .gantt-io-sep{width:1px;height:20px;background:var(--border);}
   .gantt-io-btn-add{border-color:#16A34A;color:#16A34A;}
   .gantt-io-btn-add:hover{background:#16A34A;color:#fff;}
@@ -6014,6 +6019,23 @@
         try { schKpiExpanded = localStorage.getItem('schKpiExpanded') === '1'; } catch(e){}
         // แสดงชื่อกิจกรรมกำกับแท่งงานในกราฟ (ค่าเริ่มต้นเปิด) — จำค่าไว้ต่อเบราว์เซอร์
         let schViewMode = 'gantt'; // 'gantt' | 'table' | 'scurve'
+        // 2 Week Look Ahead: งานค้าง (<100%) ก่อนสัปดาห์อ้างอิง + งานใน 2 สัปดาห์ (ตัดรอบทุกวันจันทร์)
+        let schLookAhead = false;
+        let schLookAheadWeek = '';
+        let schLookAheadScrollPending = false;
+        function isoShiftDays(iso, days){
+          const date = new Date(iso + 'T00:00:00Z');
+          date.setUTCDate(date.getUTCDate() + days);
+          return date.toISOString().slice(0,10);
+        }
+        function mondayOfIso(iso){
+          const day = new Date(iso + 'T00:00:00Z').getUTCDay();
+          return isoShiftDays(iso, -((day + 6) % 7));
+        }
+        function lookAheadRange(){
+          const start = schLookAheadWeek || mondayOfIso(schStatusDate || todayISO());
+          return { start, end: isoShiftDays(start, 13) };
+        }
         let scurveCutoff = null;
         let lastFiltered = [];
         const schCollapsed = new Set();
@@ -6415,6 +6437,13 @@
             <div class="gantt-io-row">
               <button class="gantt-io-btn" id="schViewToggleBtn" type="button" title="เปิดตารางเพื่อแก้ไขรายละเอียด Activities">✏️ Edit activities</button>
               <button class="gantt-io-btn" id="schScurveToggleBtn" type="button" aria-controls="schGanttHost" title="แสดงกราฟ S-Curve เทียบแผน (Planned) กับความคืบหน้าจริง (Actual) ตามตัวกรองปัจจุบัน">📈 S-Curve</button>
+              <button class="gantt-io-btn" id="schLookAheadBtn" type="button" aria-controls="schGanttHost" aria-pressed="false" title="แสดง Gantt เฉพาะงานที่ผ่านมาแล้วยังไม่ 100% และงานที่จะเกิดขึ้นใน 2 สัปดาห์ข้างหน้า (ตัดรอบสัปดาห์ทุกวันจันทร์)">🗓️ 2 Week Look Ahead</button>
+              <span class="gantt-lookahead-ctl" id="schLookAheadCtl" hidden>
+                <button type="button" class="gantt-zoom-btn" id="schLookAheadPrev" title="สัปดาห์ก่อนหน้า">◀</button>
+                <select id="schLookAheadWeek" title="เลือกสัปดาห์อ้างอิง (เริ่มวันจันทร์)"></select>
+                <button type="button" class="gantt-zoom-btn" id="schLookAheadNext" title="สัปดาห์ถัดไป">▶</button>
+                <button type="button" class="gantt-zoom-btn" id="schLookAheadThisWeek" title="กลับไปสัปดาห์ปัจจุบัน">สัปดาห์นี้</button>
+              </span>
               <button class="gantt-io-btn" id="schSnapProgressBtn" type="button" title="บันทึกภาพรวม %Progress ของวันนี้เข้า Progress History (สำหรับกราฟ S-Curve) — กดเองเมื่อต้องการเก็บ snapshot">💾 อัพเดท Progress</button>
               <button class="gantt-io-btn gantt-io-btn-add" id="schAddTaskBtn" type="button" title="เพิ่ม Activity (Task) ใหม่เข้าตารางงาน">➕ เพิ่ม Activity ใหม่</button>
               <button class="gantt-io-btn" id="schExportExcelBtn" type="button" title="ส่งออก Excel 1 ไฟล์: Schedule และ Sub Activities">⬇ Export Excel</button>
@@ -6445,6 +6474,46 @@
           schScurveToggleBtn.textContent = isScurve ? '📅 Gantt' : '📈 S-Curve';
           schScurveToggleBtn.title = isScurve ? 'กลับไปแสดง Gantt chart ตามตัวกรองปัจจุบัน' : scurveTitle;
           schScurveToggleBtn.classList.toggle('active', isScurve);
+          if(mode !== 'gantt') schLookAhead = false;
+          updateLookAheadUi();
+        }
+
+        function populateLookAheadWeeks(){
+          const select = document.getElementById('schLookAheadWeek');
+          const { start } = lookAheadRange();
+          const thisWeek = mondayOfIso(todayISO());
+          let first = mondayOfIso(minDateStr || start), last = mondayOfIso(maxDateStr || start);
+          [start, thisWeek].forEach(w=>{ if(w < first) first = w; if(w > last) last = w; });
+          let html = '';
+          for(let w = first; w <= last; w = isoShiftDays(w, 7)){
+            const end = isoShiftDays(w, 13);
+            html += `<option value="${w}"${w===start?' selected':''}>จ. ${schShortDate(w)} – ${schShortDate(end)}${w===thisWeek?' (สัปดาห์นี้)':''}</option>`;
+          }
+          select.innerHTML = html;
+        }
+        function updateLookAheadUi(){
+          const btn = document.getElementById('schLookAheadBtn');
+          btn.classList.toggle('active', schLookAhead);
+          btn.setAttribute('aria-pressed', String(schLookAhead));
+          document.getElementById('schLookAheadCtl').hidden = !schLookAhead;
+          if(schLookAhead) populateLookAheadWeeks();
+        }
+        function setLookAheadWeek(week){
+          schLookAheadWeek = mondayOfIso(week);
+          schLookAheadScrollPending = true;
+          updateLookAheadUi();
+          renderGantt();
+        }
+        function isInLookAhead(r){
+          const { start, end } = lookAheadRange();
+          const plan = effectivePlanDates(r, schPlanMode);
+          const s = plan.start || plan.end, e = plan.end || plan.start;
+          if(!s || s > end) return false;
+          if(e >= start) return true;
+          const subRows = subActByTask.get(r.task_code) || [];
+          const rollup = subRows.length ? rollupPoc(subRows) : null;
+          const pct = rollup === null ? Number(r.progress_pct)||0 : rollup;
+          return pct < 100;
         }
 
         function buildGroups(rows){
@@ -8561,6 +8630,8 @@
             }
             return true;
           });
+          const lookAheadOn = schViewMode === 'gantt' && schLookAhead;
+          if(lookAheadOn) filtered = filtered.filter(isInLookAhead);
           // ถ้าค้นเจอจาก Sub Activity ให้เปิด panel นั้นให้ดูเลยโดยอัตโนมัติ
           qMatchedViaSub.forEach(code=> schExpandedSub.add(code));
           filtered = sortRows(filtered);
@@ -8578,6 +8649,15 @@
           const todayOff = dayOffset(todayIso);
           const todayLeft = Math.max(0, Math.min(totalDays, todayOff)) * pxPerDay;
           const todaySegHtml = `<div class="gantt-today" style="left:${todayLeft}px;"></div>`;
+          let lookAheadHtml = '';
+          let lookAheadLeft = null;
+          if(lookAheadOn){
+            const { start, end } = lookAheadRange();
+            lookAheadLeft = dayOffset(start) * pxPerDay;
+            const w1 = 7 * pxPerDay;
+            lookAheadHtml = `<div class="gantt-lookahead-zone" style="left:${lookAheadLeft}px;width:${w1}px;" title="สัปดาห์ที่ 1: ${start} → ${isoShiftDays(start,6)}"></div>`
+              + `<div class="gantt-lookahead-zone wk2" style="left:${lookAheadLeft + w1}px;width:${w1}px;" title="สัปดาห์ที่ 2: ${isoShiftDays(start,7)} → ${end}"></div>`;
+          }
           // แรเงาวันหยุดตามปฏิทินการทำงาน (ซ่อนเมื่อซูมเล็กจนแท่งกว้างไม่ถึง 2px)
           let nonWorkHtml = '';
           if(workCal && pxPerDay >= 2){
@@ -8798,6 +8878,7 @@
                 <div class="gantt-timeline" style="width:${timelineWidth}px;">
                   <div class="gantt-header-timeline" style="height:${HEADER_H}px;">${ticksHtml}${todaySegHtml}</div>
                   ${nonWorkHtml ? `<div class="gantt-nonwork-layer" style="top:${HEADER_H}px;">${nonWorkHtml}</div>` : ''}
+                  ${lookAheadHtml ? `<div class="gantt-nonwork-layer" style="top:0;" aria-hidden="true">${lookAheadHtml}</div>` : ''}
                   ${timelineRowsHtml}
                   <div class="gantt-vgrid-layer" style="top:${HEADER_H}px;" aria-hidden="true">${gridHtml}</div>
                   ${progressLineSvg}
@@ -8811,6 +8892,11 @@
           dataScroll.scrollLeft = dataLeft;
           chartScroll.scrollLeft = chartLeft;
           chartScroll.scrollTop = dataScroll.scrollTop = scrollTop;
+          if(lookAheadOn && schLookAheadScrollPending){
+            chartScroll.scrollLeft = Math.max(0, lookAheadLeft - 7 * pxPerDay);
+            chartScroll.scrollTop = dataScroll.scrollTop = 0;
+          }
+          schLookAheadScrollPending = false;
           function syncScroll(source,target){
             source.addEventListener('scroll', ()=>{
               if(target.scrollTop !== source.scrollTop) target.scrollTop = source.scrollTop;
@@ -9224,6 +9310,25 @@
           setSchViewMode(schViewMode === 'scurve' ? 'gantt' : 'scurve');
           renderGantt();
         });
+        document.getElementById('schLookAheadBtn').addEventListener('click', ()=>{
+          const turnOn = !(schViewMode === 'gantt' && schLookAhead);
+          setSchViewMode('gantt');
+          schLookAhead = turnOn;
+          if(turnOn){
+            if(!schLookAheadWeek) schLookAheadWeek = mondayOfIso(schStatusDate || todayISO());
+            schLookAheadScrollPending = true;
+            if(schZoom !== 'day' && schZoom !== 'week'){
+              schZoom = 'day';
+              document.querySelectorAll('.gantt-zoom-btn[data-zoom]').forEach(b=>b.classList.toggle('active', b.dataset.zoom === 'day'));
+            }
+          }
+          updateLookAheadUi();
+          renderGantt();
+        });
+        document.getElementById('schLookAheadWeek').addEventListener('change', e=> setLookAheadWeek(e.target.value));
+        document.getElementById('schLookAheadPrev').addEventListener('click', ()=> setLookAheadWeek(isoShiftDays(lookAheadRange().start, -7)));
+        document.getElementById('schLookAheadNext').addEventListener('click', ()=> setLookAheadWeek(isoShiftDays(lookAheadRange().start, 7)));
+        document.getElementById('schLookAheadThisWeek').addEventListener('click', ()=> setLookAheadWeek(todayISO()));
         document.getElementById('schSnapProgressBtn').addEventListener('click', async ()=>{
           const button = document.getElementById('schSnapProgressBtn');
           button.disabled = true; button.textContent = 'กำลังบันทึก...';

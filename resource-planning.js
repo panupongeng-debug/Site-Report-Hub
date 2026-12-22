@@ -471,6 +471,7 @@
     .rp-overload-popup{position:fixed;inset:auto;margin:0;box-sizing:border-box;width:460px;max-width:calc(100% - 16px);max-height:min(360px,var(--rp-popup-space,calc(100vh - 16px)));overflow:auto;overscroll-behavior:contain;padding:12px;border:1px solid #FCA5A5;border-radius:8px;box-shadow:0 6px 20px #0F172A26;background:#fff;color:var(--ink);font:12px/1.45 var(--body);text-align:left;white-space:normal;overflow-wrap:anywhere}
     .rp-overload-popup h4{margin:0;color:#B91C1C;font-size:13px}.rp-overload-day{display:flex;justify-content:space-between;gap:8px;margin-top:8px;padding-top:6px;border-top:1px solid #FEE2E2}.rp-overload-popup ul{margin:3px 0 0;padding-inline-start:18px}.rp-overload-popup.calm{border-color:#CBD5E1}.rp-overload-popup.calm h4{color:var(--charcoal)}.rp-overload-popup.calm .rp-overload-day{border-top-color:#E2E8F0}.rp-overload-popup li+li{margin-top:3px}
     .rp-overload-action{padding:0;border:0;background:none;color:#1E40AF;font:inherit;text-decoration:underline;cursor:pointer}.rp-overload-action+.rp-overload-action{margin-inline-start:8px}
+    .rp-gantt-link{margin-inline-start:6px;padding:2px 8px;border:1px solid #BFDBFE;border-radius:999px;background:#EFF6FF;color:#1D4ED8;font:700 11px var(--body);cursor:pointer;white-space:nowrap}.rp-gantt-link:hover{background:#DBEAFE;border-color:#93C5FD}
     .rp-overload-gantt{width:100%;margin-top:8px;border-collapse:collapse;table-layout:fixed;font-size:11px}
     .rp-overload-gantt caption{text-align:left;font-weight:700;margin-bottom:4px}
     .rp-table .rp-overload-gantt th,.rp-table .rp-overload-gantt td{position:static;padding:3px 0;text-align:center;white-space:normal;letter-spacing:normal;text-transform:none;font-size:inherit}
@@ -1131,6 +1132,26 @@
       if(!record){ showToast('ไม่พบ Assignment ที่ต้องการแก้ไข',true); return; }
       openAssignmentDialog(record);
     }
+    // Linear ramp 150% → 50% of the average (or reverse); total = average × days.
+    // Integer averages stay whole numbers (largest-remainder rounding), otherwise 2 decimals.
+    function shapedQuantities(count, average, shape){
+      if(!(count > 0) || !(average > 0)) return Array(Math.max(count,0)).fill(0);
+      const scale = Number.isInteger(average) ? 1 : 100;
+      const weights = Array.from({length:count},(_,index)=>{
+        if(shape !== 'front' && shape !== 'back' || count === 1) return 1;
+        const t = index / (count - 1);
+        return shape === 'front' ? 1.5 - t : .5 + t;
+      });
+      const weightSum = weights.reduce((sum,value)=>sum + value,0);
+      const totalUnits = Math.round(average * count * scale);
+      const raw = weights.map(weight=>totalUnits * weight / weightSum);
+      const units = raw.map(Math.floor);
+      let remainder = totalUnits - units.reduce((sum,value)=>sum + value,0);
+      raw.map((value,index)=>({index, fraction:value - units[index]}))
+        .sort((a,b)=>b.fraction - a.fraction || (shape === 'back' ? b.index - a.index : a.index - b.index))
+        .forEach(item=>{ if(remainder > 0){ units[item.index]++; remainder--; } });
+      return units.map(value=>value / scale);
+    }
     function openDailyQuantityDialog(resourceId, taskCode, assignmentId, afterClose){
       const resource = resources.find(row=>String(row.id)===String(resourceId));
       const group = assignments.filter(item=>String(item.resource_id)===String(resourceId) && item.status !== 'Cancelled' &&
@@ -1165,12 +1186,15 @@
       }
       const dialog = openDialog('แก้จำนวนรายวัน — ' + resource.name, `
         <form class="rp-form" id="rpDailyQtyForm"><div class="rp-form-error" id="rpDialogError"></div>
-          <div class="rp-note" style="margin:0 0 8px"><b>${esc(title)}</b> · ${esc(spanStart)} → ${esc(spanEnd)} · Capacity ${fmt(capacity)} ${esc(resource.unit || '')}/วัน${task ? ' · ช่วงรวมวันที่ของ Activity' : ''}</div>
+          <div class="rp-note" style="margin:0 0 8px"><b>${esc(title)}</b> · ${esc(spanStart)} → ${esc(spanEnd)} · Capacity ${fmt(capacity)} ${esc(resource.unit || '')}/วัน${task ? ' · ช่วงรวมวันที่ของ Activity' : ''}${taskCode && openLinkedActivity && !viewOnly ? ` <button type="button" class="rp-gantt-link" id="rpOpenGantt" title="ปิดหน้าต่างนี้แล้วเปิด Activity ${esc(taskCode)} ใน Project Schedule (Gantt)">📅 แก้แผนใน Gantt ↗</button>` : ''}</div>
           <div class="rp-daily-fill">
             <div class="rp-field"><label>จาก</label><input type="date" id="rpFillFrom" min="${spanStart}" max="${spanEnd}" value="${spanStart}"></div>
             <div class="rp-field"><label>ถึง</label><input type="date" id="rpFillTo" min="${spanStart}" max="${spanEnd}" value="${spanEnd}"></div>
-            <div class="rp-field"><label>จำนวน/วัน</label><input type="number" id="rpFillQty" min="0" step="any" value="${esc(first.planned_qty)}"></div>
+            <div class="rp-field"><label>รูปแบบ</label><select id="rpFillShape" title="Front-Loaded = มากช่วงต้นแล้วลดลง · Back-Loaded = น้อยช่วงต้นแล้วเพิ่มขึ้น (ยอดรวมเท่ากับจำนวนเฉลี่ย × จำนวนวัน)">
+              <option value="uniform">เท่ากันทุกวัน</option><option value="front">Front-Loaded ↘</option><option value="back">Back-Loaded ↗</option></select></div>
+            <div class="rp-field"><label id="rpFillQtyLabel">จำนวน/วัน</label><input type="number" id="rpFillQty" min="0" step="any" value="${esc(first.planned_qty)}"></div>
             <button class="rp-btn" type="button" id="rpFillApply">ใส่ค่าช่วงนี้</button>
+            <span class="rp-note" id="rpFillHint" style="margin:0 0 6px"></span>
           </div>
           <div class="rp-daily-grid">${['จ','อ','พ','พฤ','ศ','ส','อา'].map(day=>`<b>${day}</b>`).join('')}${cells}</div>
           <div class="rp-note">เว้นว่างหรือ 0 = ไม่เข้างาน · ตัวเลขเล็กใต้ช่อง = รวมทุก Assignment ของ Resource นี้ / Capacity (แดง = เกิน)</div>
@@ -1199,10 +1223,36 @@
         const from = dialog.querySelector('#rpFillFrom').value, to = dialog.querySelector('#rpFillTo').value;
         const qty = dialog.querySelector('#rpFillQty').value;
         if(!isDate(from) || !isDate(to) || to < from){ showFormError('ช่วงวันที่ไม่ถูกต้อง'); return; }
-        inputs.forEach(input=>{ if(input.dataset.date >= from && input.dataset.date <= to) input.value = numberValue(qty) > 0 ? qty : ''; });
+        const targets = inputs.filter(input=>input.dataset.date >= from && input.dataset.date <= to);
+        const values = shapedQuantities(targets.length, numberValue(qty), dialog.querySelector('#rpFillShape').value);
+        targets.forEach((input,index)=>{ input.value = values[index] > 0 ? String(values[index]) : ''; });
         refresh();
       });
+      const updateFillHint = () => {
+        const shaped = dialog.querySelector('#rpFillShape').value !== 'uniform';
+        dialog.querySelector('#rpFillQtyLabel').textContent = shaped ? 'เฉลี่ย/วัน' : 'จำนวน/วัน';
+        const from = dialog.querySelector('#rpFillFrom').value, to = dialog.querySelector('#rpFillTo').value;
+        const days = isDate(from) && isDate(to) && to >= from ? inputs.filter(input=>input.dataset.date >= from && input.dataset.date <= to).length : 0;
+        const values = shapedQuantities(days, numberValue(dialog.querySelector('#rpFillQty').value), dialog.querySelector('#rpFillShape').value);
+        const total = values.reduce((sum,value)=>sum + value,0);
+        dialog.querySelector('#rpFillHint').textContent = days
+          ? `${days} วัน · รวม ${fmt(total)} ${resource.unit || ''}-วัน` + (shaped ? ` · ${fmt(values[0])} → ${fmt(values[values.length - 1])}/วัน` : '')
+          : '';
+      };
+      ['#rpFillFrom','#rpFillTo','#rpFillQty','#rpFillShape'].forEach(selector=>{
+        const element = dialog.querySelector(selector);
+        element.addEventListener('input',updateFillHint);
+        element.addEventListener('change',updateFillHint);
+      });
+      updateFillHint();
       const returnBack = () => { if(afterClose) afterClose(); };
+      const initialDays = JSON.stringify(readDays());
+      dialog.querySelector('#rpOpenGantt')?.addEventListener('click',async()=>{
+        if(JSON.stringify(readDays()) !== initialDays && !window.confirm('จำนวนรายวันที่แก้ไว้ยังไม่ได้บันทึก — ออกไปหน้า Gantt โดยไม่บันทึก?')) return;
+        closeDialog();
+        try{ await openLinkedActivity(taskCode); }
+        catch(error){ showToast('เปิด Activity ไม่สำเร็จ: ' + error.message,true); }
+      });
       dialog.querySelector('[data-close]').addEventListener('click',()=>{ closeDialog(); returnBack(); });
       dialog.querySelector('.rp-dialog-close').addEventListener('click',returnBack);
       dialog.addEventListener('cancel',returnBack);

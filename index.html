@@ -754,6 +754,10 @@
   .tv-save-all-btn{font-size:12px;font-weight:700;padding:6px 10px;border:1px solid #16A34A;border-radius:6px;background:#fff;color:#15803D;cursor:pointer;}
   .tv-save-all-btn:hover:not(:disabled){background:#16A34A;color:#fff;}
   .tv-save-all-btn:disabled{opacity:.5;cursor:default;}
+  .tv-copy-plan-btn{font-size:12px;font-weight:700;padding:6px 10px;border:1px solid #2563EB;border-radius:6px;background:#fff;color:#1D4ED8;cursor:pointer;white-space:nowrap;}
+  .tv-copy-plan-btn:hover{background:#2563EB;color:#fff;}
+  .tv-copy-plan-btn.reverse{border-color:#D97706;color:#B45309;}
+  .tv-copy-plan-btn.reverse:hover{background:#D97706;color:#fff;}
   .tv-save-all-status{font-size:12px;color:var(--muted);}
   .tv-res-cell{display:flex;flex-wrap:wrap;gap:3px;white-space:normal;cursor:help;}
   .tv-res-chip{padding:1px 6px;border-radius:8px;background:#DCFCE7;color:#166534;font-size:11px;font-weight:600;}
@@ -7919,7 +7923,7 @@
             <datalist id="tvPkgList">${pkgOpts}</datalist>
             <datalist id="tvDiscList">${discOpts}</datalist>
             <datalist id="tvAreaList">${areaOpts}</datalist>
-            <div class="tv-actions"><button type="button" class="tv-save-all-btn" id="tvSaveAllBtn" disabled>💾 Save all edits (0)</button><span class="tv-save-all-status" id="tvSaveAllStatus"></span></div>
+            <div class="tv-actions"><button type="button" class="tv-save-all-btn" id="tvSaveAllBtn" disabled>💾 Save all edits (0)</button><button type="button" class="tv-copy-plan-btn" id="tvCopyPlanBtn" title="คัดลอก Start/Finish (แผนหลัก) ไปใส่ Forecast Plan Start/Finish ของทุก Activity ในตารางนี้ — ตรวจแล้วกด Save all edits เพื่อบันทึก">📋 Copy Plan → Forecast (ทุก Activity)</button><button type="button" class="tv-copy-plan-btn reverse" id="tvCopyForecastBtn" title="คัดลอก Forecast Plan Start/Finish ไปแทน Start/Finish (แผนหลัก) ของทุก Activity ในตารางนี้ — ตรวจแล้วกด Save all edits เพื่อบันทึก">📋 Copy Forecast → Plan (ทุก Activity)</button><span class="tv-save-all-status" id="tvSaveAllStatus"></span></div>
             <div class="tv-wrap">
               <table class="tv-table">
                 <colgroup>${tvColumnWidths.map(width=>`<col style="width:${width}px;">`).join('')}</colgroup>
@@ -8069,6 +8073,30 @@
               }
             });
           });
+          function copyTableDates(toForecast){
+            if(savingAll) return;
+            const [fromStart, fromEnd, toStart, toEnd] = toForecast
+              ? ['.tv-start-input','.tv-end-input','.tv-forecast-start-input','.tv-forecast-end-input']
+              : ['.tv-forecast-start-input','.tv-forecast-end-input','.tv-start-input','.tv-end-input'];
+            const fromLabel = toForecast ? 'Start/Finish ของแผนหลัก' : 'Forecast Plan Start/Finish';
+            const toLabel = toForecast ? 'Forecast Plan' : 'แผนหลัก (Start/Finish)';
+            const tableRows = Array.from(tbody.querySelectorAll('tr[data-code]'));
+            const changes = tableRows.filter(tr=>{
+              const start = tr.querySelector(fromStart).value, end = tr.querySelector(fromEnd).value;
+              return (start || end) && (tr.querySelector(toStart).value !== start || tr.querySelector(toEnd).value !== end);
+            });
+            if(!changes.length){ saveAllStatus.textContent = `${toLabel} ตรงกับ ${fromLabel} แล้วทุก Activity`; return; }
+            const warning = toForecast ? 'ค่า Forecast เดิมจะถูกแทนที่' : '⚠️ แผนหลักเดิมจะถูกแทนที่ (มีผลกับ S-Curve แผน / Delay / น้ำหนักตามเวลา)';
+            if(!confirm(`คัดลอก ${fromLabel} ไปเป็น ${toLabel}\n${changes.length} จาก ${tableRows.length} Activity ในตารางนี้ (ตามตัวกรองปัจจุบัน)\n\n${warning} — ยังไม่บันทึกจนกว่าจะกด 💾 Save all edits`)) return;
+            changes.forEach(tr=>{
+              tr.querySelector(toStart).value = tr.querySelector(fromStart).value;
+              tr.querySelector(toEnd).value = tr.querySelector(fromEnd).value;
+            });
+            updateSaveAllState();
+            saveAllStatus.textContent = `คัดลอกไป ${toLabel} แล้ว ${changes.length} Activity — กด 💾 Save all edits เพื่อบันทึก`;
+          }
+          host.querySelector('#tvCopyPlanBtn').addEventListener('click',()=>copyTableDates(true));
+          host.querySelector('#tvCopyForecastBtn').addEventListener('click',()=>copyTableDates(false));
           saveAllBtn.addEventListener('click',async ()=>{
             const dirtyRows = updateSaveAllState();
             if(!dirtyRows.length) return;

@@ -7684,7 +7684,14 @@
             options: {
               responsive:true, maintainAspectRatio:false,
               scales: {
-                x: { type:'linear', min:offsets[0], max:offsets[offsets.length-1], offset:true, grid:{drawOnChartArea:false}, ticks:{ callback:(v)=> dayToDate(v) } },
+                x: {
+                  type:'linear', min:offsets[0], max:offsets[offsets.length-1], offset:true, grid:{drawOnChartArea:false},
+                  afterBuildTicks: scale=>{ scale.ticks = weekEnds.map((value,index)=>({value,weekNumber:index+1})); },
+                  ticks:{
+                    autoSkip:true, maxRotation:0, font:{size:10},
+                    callback:(value,index,ticks)=> [`W${ticks[index].weekNumber}`,dayToDate(value).slice(5)]
+                  }
+                },
                 y: { min:0, max:100, title:{display:true,text:'สะสม %'}, ticks:{ callback:(v)=> v+'%' } },
                 yWeekly: { type:'linear', position:'right', beginAtZero:true, grid:{drawOnChartArea:false}, title:{display:true,text:'รายสัปดาห์ %'}, ticks:{callback:v=>v+'%'} }
               },

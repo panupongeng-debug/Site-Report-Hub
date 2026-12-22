@@ -820,6 +820,8 @@
   .gantt-label .name,.gantt-head-text,.gantt-label.grp span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .gantt-task-name{display:flex;align-items:center;gap:4px;min-width:0;}
   .gantt-resource-badge{flex:none;padding:1px 5px;border-radius:8px;background:#DCFCE7;color:#166534;font-size:10px;font-weight:700;}
+  .gantt-resource-badge.near{background:#FEF3C7;color:#92400E;}
+  .gantt-resource-badge.over{background:#FEE2E2;color:#B91C1C;}
   .gantt-weight-input{font-size:11px;padding:2px 3px;border:1px solid #C4B5FD;background:#F5F3FF;border-radius:5px;text-align:right;color:#5B21B6;font-weight:600;appearance:textfield;-moz-appearance:textfield;}
   /* ซ่อนปุ่มลูกศรเพิ่ม/ลด เพื่อให้ช่อง Weight แคบลงแต่ยังเห็นค่าเช่น 0.0125 ครบ */
   .gantt-weight-input::-webkit-inner-spin-button,.gantt-weight-input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0;}
@@ -5861,18 +5863,33 @@
 
         const resourceTaskCodes = new Set();
         const resourceSummaryByTask = new Map();
+        const resourceDailyLoad = new Map(); // resource_id → Map(yyyy-mm-dd → จำนวนรวมต่อวัน)
+        function forEachIsoDay(start, end, fn){
+          const last = Date.parse(end + 'T00:00:00Z');
+          for(let t = Date.parse(start + 'T00:00:00Z'); Number.isFinite(t) && t <= last; t += 86400000) fn(new Date(t).toISOString().slice(0,10));
+        }
         let resourceAssignmentsForWeight = [];
         let resourceByIdForWeight = new Map();
         let resourceManDayError = '';
         let resourceAssignmentError = '';
         try{
-          const [resourceAssignments, resourceList] = await Promise.all([
-            fetchAllRows(SUPABASE_URL + '/rest/v1/resource_planning_assignments?select=task_code,resource_id,planned_qty,start_date,end_date&task_code=not.is.null&status=neq.Cancelled&order=start_date.asc,id.asc'),
-            fetchAllRows(SUPABASE_URL + '/rest/v1/resource_planning_resources?select=id,name,resource_code,unit')
+          const [resourceAssignmentsAll, resourceList] = await Promise.all([
+            fetchAllRows(SUPABASE_URL + '/rest/v1/resource_planning_assignments?select=task_code,resource_id,planned_qty,start_date,end_date&status=neq.Cancelled&order=start_date.asc,id.asc'),
+            fetchAllRows(SUPABASE_URL + '/rest/v1/resource_planning_resources?select=id,name,resource_code,unit,capacity')
               .catch(error=>{ resourceManDayError = 'โหลด Resource Master ไม่สำเร็จ: ' + error.message; return []; })
           ]);
+          const resourceAssignments = resourceAssignmentsAll.filter(item=>item.task_code != null);
           resourceAssignmentsForWeight = resourceAssignments;
           resourceByIdForWeight = new Map(resourceList.map(res=>[String(res.id), res]));
+          // โหลดรวมต่อวันของแต่ละ Resource จากทุก Assignment (รวมงานที่ไม่ได้ผูก Activity) — ตรงกับตาราง Capacity ใน Resource Planning
+          resourceAssignmentsAll.forEach(item=>{
+            const qty = Number(item.planned_qty) || 0;
+            if(!qty || !item.start_date || !item.end_date) return;
+            const id = String(item.resource_id);
+            const byDay = resourceDailyLoad.get(id) || new Map();
+            forEachIsoDay(item.start_date, item.end_date, day=>byDay.set(day, (byDay.get(day) || 0) + qty));
+            resourceDailyLoad.set(id, byDay);
+          });
           if(!resourceList.length && !resourceManDayError) resourceManDayError = 'ไม่พบ Resource Master สำหรับระบุหน่วย Man-day';
           resourceAssignments.forEach(item=>{
             const code = item.task_code?.trim();
@@ -5881,7 +5898,7 @@
             const res = resourceByIdForWeight.get(String(item.resource_id)) || {};
             const key = String(item.resource_id);
             const byRes = resourceSummaryByTask.get(code) || new Map();
-            const entry = byRes.get(key) || { name: res.name || res.resource_code || 'Resource', unit: res.unit || '', periods: [] };
+            const entry = byRes.get(key) || { id: key, name: res.name || res.resource_code || 'Resource', unit: res.unit || '', capacity: Number(res.capacity) || 0, periods: [] };
             entry.periods.push({ qty: Number(item.planned_qty) || 0, start: item.start_date || '', end: item.end_date || '' });
             byRes.set(key, entry);
             resourceSummaryByTask.set(code, byRes);
@@ -5893,6 +5910,34 @@
         const resourceSummaryFor = code => Array.from((resourceSummaryByTask.get(String(code ?? '').trim()) || new Map()).values());
         const resourceSummaryTitle = code => resourceSummaryFor(code)
           .map(e=> e.periods.map(p=>`${e.name} ${p.qty}${e.unit?' '+e.unit:''} · ${p.start} → ${p.end}`).join('\n')).join('\n');
+        // สถานะโหลดของ Resource ในช่วงที่ผูกกับ Activity: ดูวันที่โหลดรวมสูงสุดเทียบ Capacity (เกณฑ์เดียวกับ Resource Planning)
+        const resourceLoadStatus = code => {
+          let level = '';
+          const lines = [];
+          resourceSummaryFor(code).forEach(e=>{
+            if(!(e.capacity > 0)) return;
+            const byDay = resourceDailyLoad.get(e.id);
+            let peak = 0, peakDay = '';
+            e.periods.forEach(p=>{
+              if(!p.start || !p.end) return;
+              forEachIsoDay(p.start, p.end, day=>{ const q = byDay?.get(day) || 0; if(q > peak){ peak = q; peakDay = day; } });
+            });
+            const ratio = peak / e.capacity;
+            const over = peak > e.capacity + 1e-9;
+            const near = !over && ratio > .8 + 1e-9;
+            if(over) level = 'over';
+            else if(near && level !== 'over') level = 'near';
+            if(peak) lines.push(`${over?'🔴':near?'🟡':'🟢'} ${e.name}: สูงสุด ${+peak.toFixed(2)} / ${+e.capacity.toFixed(2)}${e.unit?' '+e.unit:''} (${Math.round(ratio*100)}%) วันที่ ${peakDay}`);
+          });
+          return { level, lines };
+        };
+        const resourceBadgeHtml = code => {
+          const n = resourceSummaryFor(code).length;
+          const load = resourceLoadStatus(code);
+          const note = load.level === 'over' ? '\n\n⚠️ มีทีมที่ใช้เกิน Capacity (>100%)' : load.level === 'near' ? '\n\n⚠️ มีทีมที่ใช้เกิน 80% ของ Capacity' : '';
+          const tip = escapeHtml('Resource ที่ผูกกับ Activity นี้:\n' + resourceSummaryTitle(code) + (load.lines.length ? '\n\nโหลดรวมทุกงานในช่วงนี้:\n' + load.lines.join('\n') : '') + note);
+          return `<span class="gantt-resource-badge${load.level?' '+load.level:''}" title="${tip}" aria-label="${tip}">Resource${n?' ('+n+')':''}</span>`;
+        };
         const resourceCellHtml = code => {
           const list = resourceSummaryFor(code);
           if(!list.length) return '<span class="tv-res-empty">—</span>';
@@ -8638,7 +8683,7 @@
               <div class="code-line" title="${titleAttr}">${canManageSub?`<button class="gantt-sub-toggle" data-code="${escapeHtml(r.task_code)}" title="ดู/แก้ไข/เพิ่ม Sub Activities${hasSub?' ('+subRows.length+')':''}">${subExpanded?'▾':'▸'}</button>`:''}${escapeHtml(r.task_code)}${hasSub?` <span class="sub-badge">(${subRows.length})</span>`:''}<button class="gantt-task-del-btn" data-code="${escapeHtml(r.task_code)}" data-name="${escapeHtml(r.task_name)}" title="ลบ Activity นี้ออกจากตารางงาน">🗑</button></div>
               <div class="name-line">
                 <div class="gantt-task-name">
-                  ${resourceTaskCodes.has(String(r.task_code ?? '').trim()) ? (()=>{ const tip = escapeHtml('Resource ที่ผูกกับ Activity นี้:\n' + resourceSummaryTitle(r.task_code)); const n = resourceSummaryFor(r.task_code).length; return `<span class="gantt-resource-badge" title="${tip}" aria-label="${tip}">Resource${n?' ('+n+')':''}</span>`; })() : ''}
+                  ${resourceTaskCodes.has(String(r.task_code ?? '').trim()) ? resourceBadgeHtml(r.task_code) : ''}
                   <span class="name" title="${escapeHtml(r.task_name)}">${escapeHtml(r.task_name)}</span>
                 </div>
                 <span class="gantt-date-field"><input type="date" class="gantt-date-input gantt-start-input" value="${escapeHtml(planDates.start || '')}" data-code="${escapeHtml(r.task_code)}" title="Start Date ${escapeHtml(planDates.start || '')}"><span class="gantt-date-short">${schShortDate(planDates.start)}</span></span>

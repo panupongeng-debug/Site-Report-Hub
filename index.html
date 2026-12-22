@@ -180,6 +180,17 @@
   .dash-kpi .v{font-family:var(--mono);font-size:22px;font-weight:700;color:var(--charcoal);line-height:1.1;}
   .dash-kpi .l{font-size:11px;color:var(--muted);margin-top:4px;}
   .dash-kpi .f{font-size:9.5px;color:#9AA3B0;margin-top:3px;font-family:var(--mono);}
+  .sch-kpi-bar{display:flex;justify-content:flex-end;margin-bottom:6px;}
+  #schKpiRow .dash-kpi .v.v-sm{font-size:15px;}
+  #schKpiRow:not(.compact) .kpi-brief{display:none;}
+  .sch-kpi-toggle{font-size:11.5px;padding:4px 10px;border:1px solid var(--line);border-radius:6px;background:var(--paper-2);color:var(--charcoal);cursor:pointer;}
+  .sch-kpi-toggle:hover{border-color:#2563EB;color:#2563EB;}
+  #schKpiRow.compact{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px;margin-bottom:10px;}
+  #schKpiRow.compact .dash-kpi{padding:6px 10px;border-radius:7px;}
+  #schKpiRow.compact .dash-kpi .v{font-size:16px;}
+  #schKpiRow.compact .dash-kpi .v.v-sm{font-size:11.5px;}
+  #schKpiRow.compact .dash-kpi .l{font-size:10px;margin-top:2px;}
+  #schKpiRow.compact .kpi-detail{display:none;}
   .ed2-dashboard .dash-kpi.ed2-alert{background:#FEF2F2;border-color:#FCA5A5;}
   .ed2-dashboard .dash-kpi.ed2-alert .v,.ed2-dashboard .dash-kpi.ed2-alert .l{color:#991B1B;}
   .ed2-dashboard .db-table tr.ed2-overdue td,.ed2-dashboard .db-table tr.ed2-overdue:hover td{background:#FEF2F2;}
@@ -684,6 +695,15 @@
   .gantt-legend i{width:12px;height:12px;border-radius:3px;display:inline-block;}
   .gantt-io-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:#FAFAFB;}
   .gantt-io-btn{font-size:12px;font-weight:700;padding:6px 12px;border-radius:8px;border:1px solid var(--border);background:#fff;color:var(--charcoal);cursor:pointer;white-space:nowrap;}
+  /* จอกว้าง/เต็มจอ: ย่อปุ่มให้ทั้งแถวอยู่บรรทัดเดียว */
+  @media (min-width:1440px){
+    .gantt-io-row{gap:3px;padding:5px 6px;}
+    .gantt-io-row .gantt-io-btn{font-size:10px;padding:3px 5px;border-radius:6px;}
+  }
+  @media (min-width:1536px){
+    .gantt-io-row{gap:4px;}
+    .gantt-io-row .gantt-io-btn{font-size:10.5px;padding:3px 6px;}
+  }
   .gantt-io-btn:hover{background:#F1F3F5;}
   .gantt-io-btn.active{background:var(--progress);color:#fff;border-color:var(--progress);}
   .gantt-io-sep{width:1px;height:20px;background:var(--border);}
@@ -5920,6 +5940,8 @@
           DRA:'Drainage System', SPL:'Sampling Unit'
         };
         let schZoom = 'week';
+        let schKpiExpanded = false;
+        try { schKpiExpanded = localStorage.getItem('schKpiExpanded') === '1'; } catch(e){}
         // แสดงชื่อกิจกรรมกำกับแท่งงานในกราฟ (ค่าเริ่มต้นเปิด) — จำค่าไว้ต่อเบราว์เซอร์
         let schViewMode = 'gantt'; // 'gantt' | 'table' | 'scurve'
         let scurveCutoff = null;
@@ -6208,10 +6230,10 @@
         const dayOffset = (dstr) => Math.round((new Date(dstr+'T00:00:00') - minDate) / 86400000);
 
         // % ความคืบหน้าถ่วงน้ำหนักด้วย Weight Factor ของแต่ละ Activity ID — ใช้แทนการนับสัดส่วนงานที่เสร็จแบบเท่าๆกัน
-        function weightedAvgProgress(rows){
+        function weightedAvgProgress(rows, getPct = r=>Number(r.progress_pct)||0){
           const totalW = rows.reduce((s,r)=> s + (Number(r.weight_factor)||0), 0);
           if(totalW <= 0) return 0;
-          const sum = rows.reduce((s,r)=> s + (Number(r.weight_factor)||0) * (Number(r.progress_pct)||0), 0);
+          const sum = rows.reduce((s,r)=> s + (Number(r.weight_factor)||0) * getPct(r), 0);
           return sum / totalW;
         }
         function computeKpi(rows){
@@ -6228,25 +6250,57 @@
         }
         function kpiHtml(rows){
           const k = computeKpi(rows);
+          const planDate = schStatusDate || todayISO();
+          const planOffset = dayOffset(planDate);
+          const useForecast = schPlanMode === 'forecast';
+          const planLabel = `${useForecast?'Forecast Plan':'Plan'} ณ ${escapeHtml(planDate)}`;
+
+          function comparisonHtml(actual, calculatePlan, digits){
+            let hasPlan = false;
+            let missingDates = false;
+            const planned = calculatePlan(r=>{
+              if(!Number(r.weight_factor)) return 0;
+              const pct = scheduledPctAt(r, planOffset, useForecast);
+              if(pct === null) missingDates = true;
+              else hasPlan = true;
+              return pct ?? 0;
+            });
+            if(!Number.isFinite(planOffset) || !hasPlan || !Number.isFinite(planned)){
+              return `<div class="l kpi-detail">${planLabel}: ไม่มีวันที่แผนหรือน้ำหนักเพียงพอสำหรับเปรียบเทียบ</div>`;
+            }
+            const planText = planned.toFixed(digits);
+            const diff = Number((Number(actual.toFixed(digits)) - Number(planText)).toFixed(digits));
+            const color = diff > 0 ? 'var(--closed)' : diff < 0 ? 'var(--danger)' : 'var(--muted)';
+            const diffText = `${diff>0?'+':''}${diff.toFixed(digits)}`;
+            return `<div class="l kpi-brief">แผน ${planText}% · <b style="color:${color};">${diffText}</b></div><div class="l kpi-detail">${planLabel}: <b>${planText}%</b> · จริงล่าสุด − แผน: <b style="color:${color};">${diffText}</b> จุดเปอร์เซ็นต์</div>${missingDates?'<div class="f kpi-detail">งานที่ไม่มีวันที่แผนครบคิดค่าแผนเป็น 0%</div>':''}`;
+          }
+
+          const completeComparison = comparisonHtml(k.pctComplete, getPct=>weightedAvgProgress(rows, getPct), 1);
           const wbsCards = packages.map(pkg=>{
             const w = computeOverallProgress(pkg);
             if(!w || !w.parts.length) return '';
-            const breakdown = w.parts.map(p=> `${escapeHtml(discLabelMap[p.phase]||p.phase)} ${p.pct.toFixed(1)}%(น้ำหนัก${p.weight}%)`).join(' · ');
-            return `<div class="dash-kpi"><div class="v" style="color:#7C3AED;">${w.pct.toFixed(2)}%</div><div class="l">Overall Progress (Weighted) — ${escapeHtml(pkg)}</div><div class="f">น้ำหนัก Phase ครบ ${w.weightUsed}%${w.weightUsed<100?' (ยังไม่ครบ 100%)':''}<br>${breakdown}</div></div>`;
+            let phaseSummary = '';
+            if(w.parts.length > 1 || w.weightUsed !== 100){
+              const breakdown = w.parts.map(p=> `${escapeHtml(discLabelMap[p.phase]||p.phase)} ${p.pct.toFixed(1)}%(น้ำหนัก${p.weight}%)`).join(' · ');
+              phaseSummary = `<div class="f kpi-detail">น้ำหนัก Phase ครบ ${w.weightUsed}%${w.weightUsed<100?' (ยังไม่ครบ 100%)':''}<br>${breakdown}</div>`;
+            }
+            const comparison = comparisonHtml(w.pct, getPct=>computeOverallProgressGeneric(pkg, data, getPct)?.pct, 2);
+            return `<div class="dash-kpi"><div class="v" style="color:#7C3AED;">${w.pct.toFixed(2)}%</div><div class="l">Overall Progress (Weighted) — ${escapeHtml(pkg)}</div>${comparison}${phaseSummary}</div>`;
           }).join('');
           return `
             <div class="dash-kpi"><div class="v">${k.total}</div><div class="l">Total Activities</div></div>
-            <div class="dash-kpi"><div class="v" style="color:var(--closed);">${k.pctComplete}%</div><div class="l">% Complete (Weighted)</div><div class="f">${k.completedCount} / ${k.total} เสร็จแล้ว — ถ่วงน้ำหนักตาม Weight Factor</div></div>
+            <div class="dash-kpi"><div class="v" style="color:var(--closed);">${k.pctComplete}%</div><div class="l">% Complete (Weighted)</div>${completeComparison}<div class="f kpi-detail">${k.completedCount} / ${k.total} เสร็จแล้ว — ถ่วงน้ำหนักตาม Weight Factor</div></div>
             ${wbsCards}
             <div class="dash-kpi"><div class="v" style="color:#2563EB;">${k.inProgCount}</div><div class="l">In Progress</div></div>
             <div class="dash-kpi"><div class="v" style="color:#94A3B8;">${k.notStartedCount}</div><div class="l">Not Started</div></div>
             <div class="dash-kpi"><div class="v">${k.msCount}</div><div class="l">Milestones</div></div>
-            <div class="dash-kpi"><div class="v" style="font-size:15px;">${escapeHtml(k.rangeStr)}</div><div class="l">Date Range (ตามตัวกรอง)</div></div>
+            <div class="dash-kpi"><div class="v v-sm">${escapeHtml(k.rangeStr)}</div><div class="l">Date Range (ตามตัวกรอง)</div></div>
           `;
         }
 
         container.innerHTML = `
-          <div class="dash-kpi-row" id="schKpiRow">${kpiHtml(data)}</div>
+          <div class="sch-kpi-bar"><button type="button" class="sch-kpi-toggle" id="schKpiToggle" aria-controls="schKpiRow" aria-expanded="${schKpiExpanded}">${schKpiExpanded?'▴ ซ่อนรายละเอียด':'▾ แสดงรายละเอียด'}</button></div>
+          <div class="dash-kpi-row${schKpiExpanded?'':' compact'}" id="schKpiRow">${kpiHtml(data)}</div>
 
           <div class="dash-section">
             <div class="gantt-toolbar">
@@ -7382,20 +7436,23 @@
 
         const TV_STATUS_OPTS = ['Not Started','In Progress','Completed'];
         // % ตามช่วง Plan หรือ Forecast Plan ของ Activity ณ วัน offset ที่กำหนด
-        function plannedFractionAt(r, bucketOffset, useForecast=false){
+        function scheduledPctAt(r, bucketOffset, useForecast){
           const startDate = useForecast ? (r.forecast_start_date || r.start_date) : r.start_date;
           const endDate = useForecast ? (r.forecast_end_date || r.end_date) : r.end_date;
           if(r.is_milestone){
             const endDateStr = endDate || startDate;
-            if(!endDateStr) return 0;
+            if(!endDateStr) return null;
             return bucketOffset >= dayOffset(endDateStr) ? 100 : 0;
           }
-          if(!startDate || !endDate) return 0;
+          if(!startDate || !endDate) return null;
           const sOff = dayOffset(startDate), eOff = dayOffset(endDate);
           if(eOff <= sOff) return bucketOffset >= eOff ? 100 : 0;
           if(bucketOffset <= sOff) return 0;
           if(bucketOffset >= eOff) return 100;
           return (bucketOffset - sOff) / (eOff - sOff) * 100;
+        }
+        function plannedFractionAt(r, bucketOffset, useForecast=false){
+          return scheduledPctAt(r, bucketOffset, useForecast) ?? 0;
         }
         function buildSCurveWeekEnds(todayOff, startWeekday, cutoff){
           const firstDay = Math.min(0,todayOff), lastDay = Math.max(totalDays-1,todayOff);
@@ -9085,6 +9142,13 @@
             document.getElementById('schCalendarBtn').title = 'ตั้งค่าวันทำงานในสัปดาห์และวันหยุด — ใช้ร่วมกับ Resource Planning (' + WorkCalendar.describe(calendar) + ')';
             renderGantt();
           }});
+        });
+        document.getElementById('schKpiToggle').addEventListener('click', (e)=>{
+          schKpiExpanded = !schKpiExpanded;
+          try { localStorage.setItem('schKpiExpanded', schKpiExpanded ? '1' : '0'); } catch(err){}
+          document.getElementById('schKpiRow').classList.toggle('compact', !schKpiExpanded);
+          e.currentTarget.setAttribute('aria-expanded', String(schKpiExpanded));
+          e.currentTarget.textContent = schKpiExpanded ? '▴ ซ่อนรายละเอียด' : '▾ แสดงรายละเอียด';
         });
         document.getElementById('schPkg').addEventListener('change', (e)=>{ schFilters.pkg = e.target.value; renderGantt(); });
         document.getElementById('schDisc').addEventListener('change', (e)=>{ schFilters.disc = e.target.value; renderGantt(); });

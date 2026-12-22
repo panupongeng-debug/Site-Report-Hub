@@ -764,8 +764,9 @@
   .gantt-row.grp{background:#F5F7FA;}
   .gantt-header-label{position:sticky;top:0;background:#F5F7FA;z-index:4;border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 10px;font-weight:700;color:var(--charcoal);}
   .gantt-col-resizer{cursor:col-resize;touch-action:none;background:var(--border);}
-  .gantt-label-head .gantt-col-resizer{position:absolute;top:0;right:-5px;bottom:0;width:6px;z-index:1;}
+  .gantt-label-head .gantt-col-resizer{position:absolute;top:0;right:-5px;bottom:0;width:6px;z-index:1;background:var(--muted);}
   .gantt-col-resizer:hover, .gantt-col-resizer.dragging{background:rgba(37,99,235,.35);}
+  .gantt-label-head .gantt-col-resizer:hover, .gantt-label-head .gantt-col-resizer.dragging{background:var(--progress);}
   .gantt-header-timeline{position:sticky;top:0;background:#F5F7FA;z-index:3;border-bottom:1px solid var(--border);overflow:hidden;}
   .gantt-month-label{position:absolute;top:0;height:100%;display:flex;align-items:center;font-size:11px;font-weight:700;color:var(--muted);padding-left:6px;border-left:1px solid #E5E8EB;box-sizing:border-box;}
   .gantt-month-line{position:absolute;top:0;bottom:0;width:1px;background:#EEF1F4;}

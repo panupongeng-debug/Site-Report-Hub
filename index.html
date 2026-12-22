@@ -782,15 +782,17 @@
   .gantt-split.dragging{cursor:col-resize;user-select:none;}
   .gantt-label{background:#fff;border-bottom:1px solid #F1F3F5;display:flex;align-items:center;padding:0 10px;font-size:12.5px;color:var(--charcoal);overflow:hidden;white-space:nowrap;}
   .gantt-label.grp{background:#F5F7FA;font-weight:700;cursor:pointer;user-select:none;gap:6px;}
+  .gantt-label.task{background:var(--gantt-col-lines,none),#fff;}
   .gantt-label.grp .car{display:inline-block;transition:transform .15s;font-size:10px;color:var(--muted);}
   .gantt-label.grp.collapsed .car{transform:rotate(-90deg);}
   .gantt-row{position:relative;border-bottom:1px solid #F1F3F5;}
   .gantt-row.grp{background:#F5F7FA;}
   .gantt-header-label{position:sticky;top:0;background:#F5F7FA;z-index:4;border-bottom:1px solid var(--border);display:flex;align-items:center;padding:0 10px;font-weight:700;color:var(--charcoal);}
   .gantt-col-resizer{cursor:col-resize;touch-action:none;background:var(--border);}
-  .gantt-label-head .gantt-col-resizer{position:absolute;top:0;right:-5px;bottom:0;width:6px;z-index:1;background:var(--muted);}
+  /* หัวคอลัมน์: แสดงเป็นเส้นบาง 1px แต่พื้นที่ลากยังกว้าง 6px */
+  .gantt-label-head .gantt-col-resizer{position:absolute;top:0;right:-5px;bottom:0;width:6px;z-index:1;background:linear-gradient(#CBD5E1,#CBD5E1) center/1px 100% no-repeat;}
   .gantt-col-resizer:hover, .gantt-col-resizer.dragging{background:rgba(37,99,235,.35);}
-  .gantt-label-head .gantt-col-resizer:hover, .gantt-label-head .gantt-col-resizer.dragging{background:var(--progress);}
+  .gantt-label-head .gantt-col-resizer:hover, .gantt-label-head .gantt-col-resizer.dragging{background:linear-gradient(var(--progress),var(--progress)) center/2px 100% no-repeat;}
   .gantt-header-timeline{position:sticky;top:0;background:#F5F7FA;z-index:3;border-bottom:1px solid var(--border);overflow:hidden;}
   .gantt-month-label{position:absolute;top:0;height:100%;display:flex;align-items:center;font-size:11px;font-weight:700;color:var(--muted);padding-left:6px;border-left:1px solid #E5E8EB;box-sizing:border-box;}
   .gantt-month-line{position:absolute;top:0;bottom:0;width:1px;background:#EEF1F4;}
@@ -818,10 +820,19 @@
   .gantt-label .name,.gantt-head-text,.gantt-label.grp span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .gantt-task-name{display:flex;align-items:center;gap:4px;min-width:0;}
   .gantt-resource-badge{flex:none;padding:1px 5px;border-radius:8px;background:#DCFCE7;color:#166534;font-size:10px;font-weight:700;}
-  .gantt-weight-input{font-size:11px;padding:2px 4px;border:1px solid #C4B5FD;background:#F5F3FF;border-radius:5px;text-align:right;color:#5B21B6;font-weight:600;}
+  .gantt-weight-input{font-size:11px;padding:2px 3px;border:1px solid #C4B5FD;background:#F5F3FF;border-radius:5px;text-align:right;color:#5B21B6;font-weight:600;appearance:textfield;-moz-appearance:textfield;}
+  /* ซ่อนปุ่มลูกศรเพิ่ม/ลด เพื่อให้ช่อง Weight แคบลงแต่ยังเห็นค่าเช่น 0.0125 ครบ */
+  .gantt-weight-input::-webkit-inner-spin-button,.gantt-weight-input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0;}
   .gantt-label.gantt-goto-flash{background:#FEF3C7 !important;transition:background .3s;}
   .gantt-progress-input{font-size:11px;padding:2px 4px;border:1px solid var(--border);border-radius:5px;text-align:right;}
   .gantt-date-input{font-size:10px;padding:2px 3px;border:1px solid var(--border);border-radius:5px;background:#fff;}
+  /* แสดงวันที่แบบสั้น dd/mm/yy ทับช่อง date จริง — คลิกที่ใดก็ได้ในช่องเพื่อเปิดปฏิทิน */
+  .gantt-date-field{position:relative;display:block;min-width:0;}
+  .gantt-date-field .gantt-date-input{position:relative;width:100%;min-width:0;color:transparent;}
+  .gantt-date-field .gantt-date-input::-webkit-datetime-edit{color:transparent;}
+  .gantt-date-field .gantt-date-input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:auto;height:auto;margin:0;padding:0;opacity:0;cursor:pointer;}
+  .gantt-date-short{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:10.5px;font-family:var(--mono);color:var(--charcoal);pointer-events:none;white-space:nowrap;}
+  .gantt-date-short:empty::before{content:"—";color:var(--muted);}
   .gantt-duration-input{font-size:10px;padding:2px 3px;border:1px solid var(--border);border-radius:5px;text-align:right;}
   .gantt-label-head,.gantt-label .name-line{display:grid;grid-template-columns:var(--gantt-columns) 20px;gap:4px;align-items:center;}
   .gantt-label-head{height:100%;font-size:9.5px;}
@@ -5930,13 +5941,15 @@
         let schLabelColW = 620;
         const schColumns = [
           { label:'Activity ID / กิจกรรม', width:190, min:100 },
-          { label:'Start', width:108, min:108 },
-          { label:'Finish', width:108, min:108 },
+          { label:'Start', width:62, min:58 },
+          { label:'Finish', width:62, min:58 },
           { label:'Dur.', width:42, min:42 },
-          { label:'Weight', width:58, min:48 },
+          { label:'Weight', width:52, min:44 },
           { label:'%', width:44, min:40 }
         ];
         let schPlanMode = 'plan';
+        // ISO yyyy-mm-dd → dd/mm/yy สำหรับช่อง Start/Finish ในตาราง Gantt
+        const schShortDate = iso => /^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? `${iso.slice(8,10)}/${iso.slice(5,7)}/${iso.slice(2,4)}` : '';
         let schStatusDate = '';
         const HEADER_H = 36;
         const GROUP_ROW_H = 30;
@@ -8628,8 +8641,8 @@
                   ${resourceTaskCodes.has(String(r.task_code ?? '').trim()) ? (()=>{ const tip = escapeHtml('Resource ที่ผูกกับ Activity นี้:\n' + resourceSummaryTitle(r.task_code)); const n = resourceSummaryFor(r.task_code).length; return `<span class="gantt-resource-badge" title="${tip}" aria-label="${tip}">Resource${n?' ('+n+')':''}</span>`; })() : ''}
                   <span class="name" title="${escapeHtml(r.task_name)}">${escapeHtml(r.task_name)}</span>
                 </div>
-                <input type="date" class="gantt-date-input gantt-start-input" value="${escapeHtml(planDates.start || '')}" data-code="${escapeHtml(r.task_code)}" title="Start Date">
-                <input type="date" class="gantt-date-input gantt-finish-input" value="${escapeHtml(planDates.end || '')}" data-code="${escapeHtml(r.task_code)}" title="Finish Date">
+                <span class="gantt-date-field"><input type="date" class="gantt-date-input gantt-start-input" value="${escapeHtml(planDates.start || '')}" data-code="${escapeHtml(r.task_code)}" title="Start Date ${escapeHtml(planDates.start || '')}"><span class="gantt-date-short">${schShortDate(planDates.start)}</span></span>
+                <span class="gantt-date-field"><input type="date" class="gantt-date-input gantt-finish-input" value="${escapeHtml(planDates.end || '')}" data-code="${escapeHtml(r.task_code)}" title="Finish Date ${escapeHtml(planDates.end || '')}"><span class="gantt-date-short">${schShortDate(planDates.end)}</span></span>
                 <input type="number" class="gantt-duration-input" min="1" step="1" value="${duration}" data-code="${escapeHtml(r.task_code)}" title="Duration (วัน รวมวันเริ่มและวันจบ)">
                 <input type="number" class="gantt-weight-input" min="0" step="0.0001" value="${Number(r.weight_factor)!=null ? Number(r.weight_factor) : 1}" data-code="${escapeHtml(r.task_code)}" title="Weight Factor — ใช้ถ่วงน้ำหนัก % Progress ของกลุ่ม/โปรเจกต์">
                 <input type="number" class="gantt-progress-input" min="0" max="100" step="0.01" value="${pct}" data-code="${escapeHtml(r.task_code)}" title="${hasSub?'คำนวณจาก Sub Activities':'% ความคืบหน้า (ใส่ทศนิยมได้)'}" ${hasSub?'disabled':''}>
@@ -8692,8 +8705,13 @@
           const chartLeft = previousChart?.scrollLeft ?? 0;
           const scrollTop = previousChart?.scrollTop ?? 0;
           const columnsCss = ()=> schColumns.map(column=>`${column.width}px`).join(' ');
+          // เส้นแบ่งคอลัมน์บางๆ ในแถวงาน: อยู่กึ่งกลางช่องว่าง 4px ระหว่างคอลัมน์ (padding ซ้าย 10px) ตรงกับปุ่มลากบนหัวตาราง
+          const colLinesCss = ()=>{
+            let x = 10;
+            return schColumns.map(column=>{ x += column.width + 4; return `linear-gradient(#E2E8F0,#E2E8F0) ${x-2}px 0/1px 100% no-repeat`; }).join(',');
+          };
           host.innerHTML = `
-            <div class="gantt-split" style="--gantt-pane-width:${schLabelColW}px;--gantt-columns:${columnsCss()};">
+            <div class="gantt-split" style="--gantt-pane-width:${schLabelColW}px;--gantt-columns:${columnsCss()};--gantt-col-lines:${colLinesCss()};">
               <div class="gantt-scroll gantt-data-scroll">
                 <div class="gantt-data">
                   <div class="gantt-header-label" style="height:${HEADER_H}px;">
@@ -8758,6 +8776,7 @@
             bindResize(handle, ()=>column.width, width=>{
               column.width = Math.max(column.min,Math.min(800,width));
               split.style.setProperty('--gantt-columns',columnsCss());
+              split.style.setProperty('--gantt-col-lines',colLinesCss());
             });
           });
 
@@ -8788,16 +8807,24 @@
             const startInput = label.querySelector('.gantt-start-input');
             const finishInput = label.querySelector('.gantt-finish-input');
             const durationInput = label.querySelector('.gantt-duration-input');
+            const syncShort = input=>{
+              input.nextElementSibling.textContent = schShortDate(input.value);
+              input.title = (input === startInput ? 'Start Date ' : 'Finish Date ') + input.value;
+            };
             const syncDuration = ()=>{
               if(!startInput.value || !finishInput.value) return;
               durationInput.value = workDaysBetween(startInput.value, finishInput.value);
             };
-            startInput.addEventListener('change',syncDuration);
-            finishInput.addEventListener('change',syncDuration);
+            [startInput, finishInput].forEach(input=>input.addEventListener('input',()=>syncShort(input)));
+            startInput.addEventListener('change',()=>{ syncShort(startInput); syncDuration(); });
+            finishInput.addEventListener('change',()=>{ syncShort(finishInput); syncDuration(); });
             durationInput.addEventListener('change',()=>{
               const duration = Math.max(1, Math.round(Number(durationInput.value)||1));
               durationInput.value = duration;
-              if(startInput.value) finishInput.value = workCal ? WorkCalendar.addWorkDays(workCal, startInput.value, duration) : ganttDateShift(startInput.value,duration-1);
+              if(startInput.value){
+                finishInput.value = workCal ? WorkCalendar.addWorkDays(workCal, startInput.value, duration) : ganttDateShift(startInput.value,duration-1);
+                syncShort(finishInput);
+              }
             });
           });
 

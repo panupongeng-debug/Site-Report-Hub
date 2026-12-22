@@ -6290,7 +6290,7 @@
             </div>
             <div class="gantt-io-row">
               <button class="gantt-io-btn" id="schViewToggleBtn" type="button" title="เปิดตารางเพื่อแก้ไขรายละเอียด Activities">✏️ Edit activities</button>
-              <button class="gantt-io-btn" id="schScurveToggleBtn" type="button" title="แสดงกราฟ S-Curve เทียบแผน (Planned) กับความคืบหน้าจริง (Actual) ตามตัวกรองปัจจุบัน">📈 S-Curve</button>
+              <button class="gantt-io-btn" id="schScurveToggleBtn" type="button" aria-controls="schGanttHost" title="แสดงกราฟ S-Curve เทียบแผน (Planned) กับความคืบหน้าจริง (Actual) ตามตัวกรองปัจจุบัน">📈 S-Curve</button>
               <button class="gantt-io-btn" id="schSnapProgressBtn" type="button" title="บันทึกภาพรวม %Progress ของวันนี้เข้า Progress History (สำหรับกราฟ S-Curve) — กดเองเมื่อต้องการเก็บ snapshot">💾 อัพเดท Progress</button>
               <button class="gantt-io-btn gantt-io-btn-add" id="schAddTaskBtn" type="button" title="เพิ่ม Activity (Task) ใหม่เข้าตารางงาน">➕ เพิ่ม Activity ใหม่</button>
               <button class="gantt-io-btn" id="schExportExcelBtn" type="button" title="ส่งออก Excel 1 ไฟล์: Schedule และ Sub Activities">⬇ Export Excel</button>
@@ -6305,6 +6305,23 @@
             <div id="schGanttHost"></div>
           </div>
         `;
+
+        const schViewToggleBtn = document.getElementById('schViewToggleBtn');
+        const schScurveToggleBtn = document.getElementById('schScurveToggleBtn');
+        const scurveTitle = schScurveToggleBtn.title;
+
+        function setSchViewMode(mode){
+          if(mode === schViewMode) return;
+          if(schViewMode === 'scurve') destroyChart('scurve');
+          schViewMode = mode;
+          const isTable = mode === 'table';
+          const isScurve = mode === 'scurve';
+          schViewToggleBtn.textContent = isTable ? '📅 กลับไป Gantt' : '✏️ Edit activities';
+          schViewToggleBtn.classList.toggle('active', isTable);
+          schScurveToggleBtn.textContent = isScurve ? '📅 Gantt' : '📈 S-Curve';
+          schScurveToggleBtn.title = isScurve ? 'กลับไปแสดง Gantt chart ตามตัวกรองปัจจุบัน' : scurveTitle;
+          schScurveToggleBtn.classList.toggle('active', isScurve);
+        }
 
         function buildGroups(rows){
           const k1 = schFilters.groupBy1;
@@ -7227,13 +7244,7 @@
 
         function goToGanttActivity(code){
           closeModal();
-          if(schViewMode !== 'gantt'){
-            schViewMode = 'gantt';
-            const btn = document.getElementById('schViewToggleBtn');
-            btn.textContent = '✏️ Edit activities';
-            btn.classList.remove('active');
-            document.getElementById('schScurveToggleBtn').classList.remove('active');
-          }
+          setSchViewMode('gantt');
           const row = data.find(item=>item.task_code===code);
           if(row && schFilters.groupBy1 !== 'none'){
             const k1 = row[schFilters.groupBy1] || '(ไม่ระบุ)';
@@ -9031,20 +9042,12 @@
           finally{ schImportFile.value = ''; }
         });
 
-        document.getElementById('schViewToggleBtn').addEventListener('click', ()=>{
-          schViewMode = schViewMode === 'gantt' ? 'table' : 'gantt';
-          const btn = document.getElementById('schViewToggleBtn');
-          btn.textContent = schViewMode === 'table' ? '📅 กลับไป Gantt' : '✏️ Edit activities';
-          btn.classList.toggle('active', schViewMode === 'table');
-          document.getElementById('schScurveToggleBtn').classList.remove('active');
+        schViewToggleBtn.addEventListener('click', ()=>{
+          setSchViewMode(schViewMode === 'gantt' ? 'table' : 'gantt');
           renderGantt();
         });
-        document.getElementById('schScurveToggleBtn').addEventListener('click', ()=>{
-          schViewMode = 'scurve';
-          document.getElementById('schScurveToggleBtn').classList.add('active');
-          const btn = document.getElementById('schViewToggleBtn');
-          btn.textContent = '✏️ Edit activities';
-          btn.classList.remove('active');
+        schScurveToggleBtn.addEventListener('click', ()=>{
+          setSchViewMode(schViewMode === 'scurve' ? 'gantt' : 'scurve');
           renderGantt();
         });
         document.getElementById('schSnapProgressBtn').addEventListener('click', async ()=>{

@@ -5918,7 +5918,7 @@
           ROD:'Road, Paving & Car Parking', EXT:'Existing Area (Demolition)', FEN:'Fence & Retaining Wall',
           DRA:'Drainage System', SPL:'Sampling Unit'
         };
-        let schZoom = 'month';
+        let schZoom = 'week';
         // แสดงชื่อกิจกรรมกำกับแท่งงานในกราฟ (ค่าเริ่มต้นเปิด) — จำค่าไว้ต่อเบราว์เซอร์
         let schViewMode = 'gantt'; // 'gantt' | 'table' | 'scurve'
         let scurveCutoff = null;
@@ -6272,10 +6272,10 @@
               <button class="gantt-sub-toggle-all" id="schToggleAllSubGroups" type="button" aria-controls="schGanttHost">พับกลุ่มย่อยทั้งหมด</button>
               <button class="gantt-sub-toggle-all" id="schToggleAllSub" type="button">แสดง Sub Activities ทั้งหมด</button>
               <div class="gantt-zoom-row">
-                <button class="gantt-zoom-btn" data-zoom="day">วัน</button>
-                <button class="gantt-zoom-btn" data-zoom="week">สัปดาห์</button>
-                <button class="gantt-zoom-btn active" data-zoom="month">เดือน</button>
-                <button class="gantt-zoom-btn" data-zoom="quarter">ไตรมาส</button>
+                <button class="gantt-zoom-btn${schZoom==='day'?' active':''}" data-zoom="day">วัน</button>
+                <button class="gantt-zoom-btn${schZoom==='week'?' active':''}" data-zoom="week">สัปดาห์</button>
+                <button class="gantt-zoom-btn${schZoom==='month'?' active':''}" data-zoom="month">เดือน</button>
+                <button class="gantt-zoom-btn${schZoom==='quarter'?' active':''}" data-zoom="quarter">ไตรมาส</button>
               </div>
             </div>
             ${resourceAssignmentError ? `<div class="dash-empty" role="status">${escapeHtml(resourceAssignmentError)}</div>` : ''}

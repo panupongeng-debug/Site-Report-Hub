@@ -7482,7 +7482,7 @@
               </div>
               <div id="scurveInfo" style="margin-bottom:12px;font-size:13.5px;"></div>
               <div class="scv-chart"><canvas id="chartSCurve"></canvas></div>
-              <div style="margin-top:10px;font-size:11px;color:var(--muted);">เส้นประสีเทา = แผนฐาน (Planned) · เส้นสีส้ม = Forecast Plan จาก Forecast Start/Finish (ถ้าไม่มี Forecast จะใช้ Start/Finish ของแผนฐาน) · เส้นสีม่วง = จริง (Actual) จากประวัติ %Progress โดยจุดอัตโนมัติของวันนี้ใช้ %Progress และ Weight Factor ล่าสุด · จุดที่กรอกเอง (วงกลมใหญ่) ยังใช้ค่าที่กรอกไว้</div>
+              <div style="margin-top:10px;font-size:11px;color:var(--muted);">เส้นประแนวตั้ง = ขอบเขตสัปดาห์ตามวันตัดรอบ · เส้นกราฟประสีเทา = แผนฐาน (Planned) · เส้นสีส้ม = Forecast Plan จาก Forecast Start/Finish (ถ้าไม่มี Forecast จะใช้ Start/Finish ของแผนฐาน) · เส้นสีม่วง = จริง (Actual) จากประวัติ %Progress โดยจุดอัตโนมัติของวันนี้ใช้ %Progress และ Weight Factor ล่าสุด · จุดที่กรอกเอง (วงกลมใหญ่) ยังใช้ค่าที่กรอกไว้</div>
               <div style="font-size:11px;color:var(--muted);">แท่งรายสัปดาห์ (แกนขวา) = ส่วนต่างจากยอดสะสม · Actual ใช้จุดล่าสุดของแต่ละสัปดาห์เทียบกับสัปดาห์ล่าสุดที่มีข้อมูล หากขาดข้อมูลให้เว้นแท่งไว้ ส่วนต่างครั้งถัดไปอาจรวมหลายสัปดาห์</div>
               <div class="scv-table-wrap" id="schScurveWeeks" style="margin-top:10px;"></div>
             </div>`;
@@ -7651,10 +7651,29 @@
                 { type:'bar', label:'Actual รายสัปดาห์', data:weeks.map(w=>({x:w.end,y:w.actualWeek,weekStart:w.start})), yAxisID:'yWeekly', order:2, backgroundColor:'rgba(124,58,237,.45)', maxBarThickness:22 }
               ]
             },
+            plugins: [{
+              id:'scurveWeeklyGrid',
+              beforeDatasetsDraw({ctx, chartArea:{left,right,top,bottom}, scales:{x}}){
+                ctx.save();
+                ctx.strokeStyle = '#CBD5E1';
+                ctx.lineWidth = 1;
+                ctx.setLineDash([4,4]);
+                ctx.beginPath();
+                for(let i=0;i<weekEnds.length-1;i++){
+                  // Match the hover boundary halfway between the cutoff and the next day.
+                  const pixel = x.getPixelForValue(weekEnds[i] + 0.5);
+                  if(pixel <= left || pixel >= right) continue;
+                  ctx.moveTo(pixel, top);
+                  ctx.lineTo(pixel, bottom);
+                }
+                ctx.stroke();
+                ctx.restore();
+              }
+            }],
             options: {
               responsive:true, maintainAspectRatio:false,
               scales: {
-                x: { type:'linear', min:offsets[0], max:offsets[offsets.length-1], offset:true, ticks:{ callback:(v)=> dayToDate(v) } },
+                x: { type:'linear', min:offsets[0], max:offsets[offsets.length-1], offset:true, grid:{drawOnChartArea:false}, ticks:{ callback:(v)=> dayToDate(v) } },
                 y: { min:0, max:100, title:{display:true,text:'สะสม %'}, ticks:{ callback:(v)=> v+'%' } },
                 yWeekly: { type:'linear', position:'right', beginAtZero:true, grid:{drawOnChartArea:false}, title:{display:true,text:'รายสัปดาห์ %'}, ticks:{callback:v=>v+'%'} }
               },

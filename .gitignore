@@ -1,2 +1,5 @@
 /CC
 /supabase
+!/supabase/
+/supabase/*
+/AWS

@@ -418,6 +418,8 @@
   .vp-progress-panel .vp-badge{display:block;margin-bottom:6px;}
   .vp-legend-group{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:8px;background:#FAFBFC;}
   .vp-legend-group-head{display:flex;align-items:center;gap:6px;font-weight:700;font-size:12.5px;color:var(--charcoal);cursor:pointer;margin-bottom:6px;}
+  .vp-group-copy-btn{margin-left:auto;font-size:11px;font-weight:600;padding:2px 8px;border:1px solid var(--border);border-radius:6px;background:#fff;color:var(--charcoal);cursor:pointer;white-space:nowrap;}
+  .vp-group-copy-btn:hover{background:#F1F3F5;}
   .vp-legend-group .vp-toolbar{margin-bottom:0;}
   .vp-link-combo{position:relative;}
   .vp-link-fields{display:flex;flex:2 1 400px;gap:6px;min-width:0;flex-wrap:wrap;}
@@ -1266,7 +1268,8 @@
       .view-only-mode #schAddTaskBtn,
       .view-only-mode #schWbsWeightBtn, .view-only-mode #schPhaseWeightBtn, .view-only-mode #schManDayWeightBtn, .view-only-mode #scurveManualBtn, .view-only-mode #scurvePhaseManualBtn,
       .view-only-mode #btnAddKpiCategory, .view-only-mode #btnEditPlan, .view-only-mode #btnEditThis,
-      .view-only-mode .rm-row, .view-only-mode .wbsw-del, .view-only-mode .phw-del, .view-only-mode .scmp-del {
+      .view-only-mode .rm-row, .view-only-mode .wbsw-del, .view-only-mode .phw-del, .view-only-mode .scmp-del,
+      .view-only-mode .vp-group-copy-btn {
         display: none !important;
       }
       .view-only-mode input.gantt-progress-input, .view-only-mode input.gantt-weight-input,
@@ -9810,6 +9813,7 @@
                 <label class="vp-legend-group-head">
                   <input type="checkbox" class="vp-group-vis-toggle" data-group="${escapeHtml(g.id)}" ${vpHiddenGroups.has(g.id)?'':'checked'}>
                   ${escapeHtml(g.name || 'Group')}${g.total_units!=null && g.total_units!=='' ? ` (${g.total_units} จุด)` : ''}
+                  <button type="button" class="vp-group-copy-btn" data-group="${escapeHtml(g.id)}" title="คัดลอก Group นี้ (ชื่อ + สถานะ/สี + ลิงก์ BOQ) ไปแปลนอื่น">📋 Copy ไปแปลนอื่น</button>
                 </label>
                 <div class="vp-toolbar">
                   ${(g.items||[]).map((l,i)=>`<button type="button" class="vp-legend-btn ${(g.id===vpActiveGroupId && i===vpActiveColorIdx)?'active':''}" data-group="${escapeHtml(g.id)}" data-idx="${i}"><span class="vp-legend-swatch" style="background:${l.color}"></span>${escapeHtml(l.label)}${l.link_level?' 🔗':''}</button>`).join('')}
@@ -9946,6 +9950,13 @@
               else { vpActiveGroupId = gId; vpActiveColorIdx = idx; }
               vpEraseMode = false;
               syncVpToolbarUI();
+            });
+          });
+          container.querySelectorAll('.vp-group-copy-btn').forEach(btn=>{
+            btn.addEventListener('click', e=>{
+              e.preventDefault(); e.stopPropagation();
+              const g = groups.find(x=> x.id === btn.dataset.group);
+              if(g) vpOpenCopyGroupModal({ group: g, sourcePlan: plan, plans, table: 'visual_progress_plans' });
             });
           });
           container.querySelectorAll('.vp-group-vis-toggle').forEach(cb=>{
@@ -10809,6 +10820,7 @@
                 <label class="vp-legend-group-head">
                   <input type="checkbox" class="vp-group-vis-toggle" data-group="${escapeHtml(g.id)}" ${vpHiddenGroups.has(g.id)?'':'checked'}>
                   ${escapeHtml(g.name || 'Group')}${g.total_units!=null && g.total_units!=='' ? ` (${g.total_units} จุด)` : ''}
+                  <button type="button" class="vp-group-copy-btn" data-group="${escapeHtml(g.id)}" title="คัดลอก Group นี้ (ชื่อ + สถานะ/สี + ลิงก์ BOQ) ไปโมเดลอื่น">📋 Copy ไปโมเดลอื่น</button>
                 </label>
                 <div class="vp-toolbar">
                   ${(g.items||[]).map((l,i)=>`<button type="button" class="vp-legend-btn ${(g.id===vpActiveGroupId && i===vpActiveColorIdx)?'active':''}" data-group="${escapeHtml(g.id)}" data-idx="${i}"><span class="vp-legend-swatch" style="background:${l.color}"></span>${escapeHtml(l.label)}${l.link_level?' 🔗':''}</button>`).join('')}
@@ -10909,6 +10921,13 @@
               else { vpActiveGroupId = gId; vpActiveColorIdx = idx; }
               vpEraseMode = false;
               renderPlanArea();
+            });
+          });
+          container.querySelectorAll('.vp-group-copy-btn').forEach(btn=>{
+            btn.addEventListener('click', e=>{
+              e.preventDefault(); e.stopPropagation();
+              const g = groups.find(x=> x.id === btn.dataset.group);
+              if(g) vpOpenCopyGroupModal({ group: g, sourcePlan: plan, plans, table: 'visual_progress_3d_plans' });
             });
           });
           container.querySelectorAll('.vp-group-vis-toggle').forEach(cb=>{
@@ -13048,6 +13067,68 @@
       total_units: g.total_units ? Number(g.total_units) : null,
       items: g.rows.map(r=>({ label:(r.label||'').trim(), color:r.color, is_completion:!!r.is_completion, link_level: r.link_level || null, link_ref: r.link_ref || null })).filter(it=>it.label),
     })).filter(g=>g.items.length);
+  }
+  // คัดลอก Group สถานะงาน (ชื่อ + Legend/สี + ลิงก์ BOQ) ไปยังแปลนอื่น — ถ้าแปลนปลายทางมี Group ชื่อเดียวกันอยู่แล้วจะอัปเดต Legend ของ Group นั้นแทน (คง id เดิมไว้ มาร์คเดิมไม่หาย)
+  function vpOpenCopyGroupModal({ group, sourcePlan, plans, table }){
+    if(document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+    const nameKey = s=> String(s||'').trim().toLowerCase();
+    const targets = plans.filter(p=> p.id !== sourcePlan.id);
+    if(!targets.length){ showToast('ยังไม่มีแปลนอื่นให้คัดลอกไป', true); return; }
+    const modal = document.getElementById('modalContent');
+    const hasTotal = group.total_units != null && group.total_units !== '';
+    modal.innerHTML = `
+      <div class="modal-head"><h2>📋 คัดลอก Group "${escapeHtml(group.name || 'Group')}" ไปแปลนอื่น</h2><button class="modal-close" id="vpCopyGroupClose">&times;</button></div>
+      <div class="dash-note" style="margin-bottom:8px;">คัดลอกชื่อ Group, สถานะ/สี (${(group.items||[]).length} รายการ) และลิงก์ BOQ — ไม่คัดลอกมาร์คบนแปลน · ถ้าแปลนปลายทางมี Group ชื่อเดียวกันอยู่แล้ว จะอัปเดต Legend ของ Group นั้นแทน (มาร์คเดิมไม่หาย)</div>
+      <div class="vp-legend-group" style="margin-bottom:8px;"><div class="vp-toolbar">${(group.items||[]).map(l=>`<span class="vp-legend-btn" style="cursor:default;"><span class="vp-legend-swatch" style="background:${escapeHtml(l.color)}"></span>${escapeHtml(l.label)}${l.link_level?' 🔗':''}</span>`).join('')}</div></div>
+      <label style="display:flex;align-items:center;gap:6px;font-weight:700;margin-bottom:6px;"><input type="checkbox" id="vpCopyGroupAll"> เลือกทั้งหมด (${targets.length} แปลน)</label>
+      <div id="vpCopyGroupList" style="max-height:45vh;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:6px 10px;">
+        ${targets.map(p=>{
+          const exists = legendGroupsOf(p).some(g=> nameKey(g.name) === nameKey(group.name));
+          return `<label style="display:flex;align-items:center;gap:6px;padding:3px 0;"><input type="checkbox" class="vp-copy-group-target" value="${escapeHtml(String(p.id))}"> ${escapeHtml(p.building_name || ('แปลน #' + p.id))}${exists?' <span style="color:#B45309;font-size:11.5px;">(มี Group นี้แล้ว — จะอัปเดต)</span>':''}</label>`;
+        }).join('')}
+      </div>
+      ${hasTotal ? `<label style="display:flex;align-items:center;gap:6px;margin-top:8px;"><input type="checkbox" id="vpCopyGroupTotal"> คัดลอกจำนวนจุดทั้งหมด (${escapeHtml(String(group.total_units))} จุด) ไปด้วย</label>` : ''}
+      <div class="btn-row" style="margin-top:14px;">
+        <button class="btn btn-primary" id="vpCopyGroupSave">📋 คัดลอก</button>
+        <button class="btn btn-ghost" id="vpCopyGroupCancel">ยกเลิก</button>
+      </div>`;
+    const boxes = Array.from(modal.querySelectorAll('.vp-copy-group-target'));
+    const allBox = document.getElementById('vpCopyGroupAll');
+    allBox.addEventListener('change', ()=> boxes.forEach(b=> b.checked = allBox.checked));
+    boxes.forEach(b=> b.addEventListener('change', ()=>{ allBox.checked = boxes.every(x=>x.checked); }));
+    document.getElementById('vpCopyGroupClose').addEventListener('click', closeModal);
+    document.getElementById('vpCopyGroupCancel').addEventListener('click', closeModal);
+    document.getElementById('vpCopyGroupSave').addEventListener('click', async ()=>{
+      const selected = boxes.filter(b=>b.checked).map(b=> targets.find(p=> String(p.id) === b.value)).filter(Boolean);
+      if(!selected.length){ showToast('กรุณาเลือกแปลนปลายทางอย่างน้อย 1 แปลน', true); return; }
+      const copyTotal = !!document.getElementById('vpCopyGroupTotal')?.checked;
+      const items = JSON.parse(JSON.stringify(group.items || []));
+      const saveBtn = document.getElementById('vpCopyGroupSave');
+      saveBtn.disabled = true; saveBtn.textContent = 'กำลังคัดลอก...';
+      const failed = [];
+      for(const p of selected){
+        const groups = legendGroupsOf(p);
+        const existing = groups.find(g=> nameKey(g.name) === nameKey(group.name));
+        if(existing){
+          existing.items = items;
+          if(copyTotal) existing.total_units = group.total_units;
+        } else {
+          groups.push({ id: 'g_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2,7), name: group.name || 'Group', total_units: copyTotal ? group.total_units : null, items });
+        }
+        const totalSum = groups.reduce((sum,g)=> sum + (Number(g.total_units)||0), 0);
+        const payload = { legend: { groups }, total_units: totalSum || null };
+        try{
+          const res = await fetch(SUPABASE_URL + '/rest/v1/' + table + '?id=eq.' + encodeURIComponent(p.id), { method:'PATCH', headers: { ...HEADERS, 'Prefer':'return=minimal' }, body: JSON.stringify(payload) });
+          if(!res.ok) throw new Error(res.status + ' ' + await res.text());
+          Object.assign(p, payload);
+        }catch(e){ console.error(e); failed.push(p.building_name || p.id); }
+      }
+      saveBtn.disabled = false; saveBtn.textContent = '📋 คัดลอก';
+      if(failed.length){ showToast('คัดลอกไม่สำเร็จ: ' + failed.join(', '), true); return; }
+      closeModal();
+      showToast(`คัดลอก Group "${group.name || 'Group'}" ไป ${selected.length} แปลนแล้ว`);
+    });
+    document.getElementById('modalBg').classList.add('show');
   }
   // Pushes each linked status's live progress (count of marks of that status
   // within its group, divided by the group's total_units) into whichever BOQ

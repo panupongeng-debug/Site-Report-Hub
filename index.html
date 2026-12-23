@@ -560,6 +560,12 @@
   .sli-meta{display:flex;gap:10px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);}
   .sli-note{font-size:12px;color:var(--charcoal);background:#F7F9FB;border-radius:6px;padding:6px 8px;}
   .sli-actions{display:flex;gap:8px;margin-top:auto;}
+  .sli-att-list{display:flex;flex-wrap:wrap;gap:8px;}
+  .sli-att{position:relative;display:flex;align-items:center;gap:6px;max-width:220px;padding:4px 8px;border:1px solid #DDE3EA;border-radius:6px;background:#F7F9FB;font-size:12px;color:var(--ink);text-decoration:none;}
+  .sli-att img{width:40px;height:40px;object-fit:cover;border-radius:4px;flex:none;}
+  .sli-att .sli-att-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .sli-att.pending{border-style:dashed;}
+  .sli-att-del{border:none;background:none;color:var(--danger);cursor:pointer;font-size:14px;padding:0 2px;flex:none;}
   .finding-card{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--paper-2);cursor:pointer;display:flex;flex-direction:column;transition:box-shadow .15s;}
   .finding-card:hover{box-shadow:0 2px 10px rgba(15,23,42,.1);}
   .finding-card .fc-cover{height:150px;background:#EEF1F5;overflow:hidden;}
@@ -4629,6 +4635,18 @@
         function sliPriorityClass(pr){
           return pr==='High' ? 'prio-high' : pr==='Medium' ? 'prio-medium' : pr==='Low' ? 'prio-low' : '';
         }
+        // ไฟล์แนบอ้างอิง (รูป/PDF) เก็บเป็น jsonb [{url,name,type}] ในคอลัมน์ attachments (ต้องรัน supabase/site_log_issue_attachments.sql)
+        const SLI_ATT_MAX_BYTES = 20 * 1024 * 1024;
+        function sliAttachmentsOf(it){ return Array.isArray(it && it.attachments) ? it.attachments.filter(a => a && a.url) : []; }
+        function sliIsImage(a){ return /^image\//.test(a.type||'') || /\.(jpe?g|png|gif|webp|bmp)$/i.test(a.name||a.url||''); }
+        function sliAttachmentHtml(a, opts){
+          const o = opts || {};
+          const name = escapeHtml(a.name || 'file');
+          const icon = sliIsImage(a) ? `<img src="${escapeHtml(a.previewUrl || a.url)}" alt="${name}">` : '<span style="font-size:20px;">📄</span>';
+          const del = o.removable ? `<button type="button" class="sli-att-del" data-att-key="${escapeHtml(o.key)}" title="ลบไฟล์แนบ">✕</button>` : '';
+          if(o.pending) return `<div class="sli-att pending" title="${name} (ยังไม่อัพโหลด)">${icon}<span class="sli-att-name">${name}</span>${del}</div>`;
+          return `<a class="sli-att" href="${escapeHtml(a.url)}" target="_blank" rel="noopener" title="${name}" onclick="event.stopPropagation()">${icon}<span class="sli-att-name">${name}</span>${del}</a>`;
+        }
         function sliCardHtml(it){
           const overdue = it.due_date && it.status !== 'Closed' && it.due_date < today;
           return `<div class="sli-card ${sliPriorityClass(it.priority)}" data-sli-id="${it.id}" data-sli-status="${escapeHtml(it.status||'')}">
@@ -4647,6 +4665,7 @@
               ${it.log_date ? `<span>🗓️ Log ${escapeHtml(it.log_date)}</span>` : ''}
             </div>
             ${it.note ? `<div class="sli-note">📝 ${escapeHtml(it.note)}</div>` : ''}
+            ${sliAttachmentsOf(it).length ? `<div class="sli-att-list">${sliAttachmentsOf(it).map(a=>sliAttachmentHtml(a)).join('')}</div>` : ''}
             <div class="sli-actions">
               <button type="button" class="btn btn-ghost sli-edit-btn" data-sli-id="${it.id}" style="padding:4px 10px;font-size:12px;">✏️ แก้ไข</button>
               <button type="button" class="btn btn-ghost sli-del-btn" data-sli-id="${it.id}" style="padding:4px 10px;font-size:12px;color:var(--danger);">🗑️ ลบ</button>
@@ -4718,6 +4737,10 @@
               <div class="detail-field"><label>Due Date</label><input type="date" id="sliDueDate" value="${v.due_date||''}"></div>
               <div class="detail-field"><label>Date Closed</label><input type="date" id="sliDateClosed" value="${v.date_closed||''}"></div>
               <div class="detail-field full"><label>Note</label><textarea id="sliNote" rows="2">${escapeHtml(v.note||'')}</textarea></div>
+              <div class="detail-field full"><label>ไฟล์แนบอ้างอิง — รูปภาพ / PDF</label>
+                <input type="file" id="sliAttInput" accept="image/*,application/pdf,.pdf" multiple>
+                <div class="sli-att-list" id="sliAttList" style="margin-top:8px;"></div>
+              </div>
             </div>
             <div class="btn-row" style="margin-top:14px;">
               <button class="btn btn-primary" id="sliSaveBtn">บันทึก</button>
@@ -4726,6 +4749,41 @@
           `;
           document.getElementById('sliModalClose').addEventListener('click', closeModal);
           document.getElementById('sliCancelBtn').addEventListener('click', closeModal);
+          const originalAtts = sliAttachmentsOf(v);
+          let keptAtts = [...originalAtts];
+          let pendingAtts = [];
+          let pendingSeq = 0;
+          function renderSliAttList(){
+            const list = document.getElementById('sliAttList');
+            if(!list) return;
+            const html = keptAtts.map((a,i)=>sliAttachmentHtml(a, { removable:true, key:'k'+i }))
+              .concat(pendingAtts.map(p=>sliAttachmentHtml({ name:p.file.name, type:p.file.type, previewUrl:p.previewUrl, url:'' }, { removable:true, pending:true, key:p.key })));
+            list.innerHTML = html.length ? html.join('') : '<span style="font-size:12px;color:var(--muted,#6B7280);">ยังไม่มีไฟล์แนบ</span>';
+            list.querySelectorAll('.sli-att-del').forEach(btn=>{
+              btn.addEventListener('click', (e)=>{
+                e.preventDefault(); e.stopPropagation();
+                const key = btn.dataset.attKey;
+                if(key.startsWith('k')){ keptAtts.splice(Number(key.slice(1)), 1); }
+                else {
+                  const p = pendingAtts.find(x => x.key === key);
+                  if(p && p.previewUrl) URL.revokeObjectURL(p.previewUrl);
+                  pendingAtts = pendingAtts.filter(x => x.key !== key);
+                }
+                renderSliAttList();
+              });
+            });
+          }
+          document.getElementById('sliAttInput').addEventListener('change', (e)=>{
+            Array.from(e.target.files || []).forEach(file=>{
+              const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+              if(!/^image\//.test(file.type) && !isPdf){ showToast('แนบได้เฉพาะรูปภาพหรือ PDF: ' + file.name, true); return; }
+              if(file.size > SLI_ATT_MAX_BYTES){ showToast('ไฟล์ใหญ่เกิน 20MB: ' + file.name, true); return; }
+              pendingAtts.push({ key:'p'+(pendingSeq++), file, previewUrl: /^image\//.test(file.type) ? URL.createObjectURL(file) : '' });
+            });
+            e.target.value = '';
+            renderSliAttList();
+          });
+          renderSliAttList();
           document.getElementById('sliSaveBtn').addEventListener('click', async ()=>{
             const followUp = document.getElementById('sliFollowUp').value.trim();
             if(!followUp){ showToast('กรุณาระบุ Follow up Issue', true); return; }
@@ -4747,7 +4805,24 @@
             };
             const saveBtn = document.getElementById('sliSaveBtn');
             saveBtn.disabled = true; saveBtn.textContent = 'กำลังบันทึก...';
+            const uploadedUrls = [];
             try{
+              const removedAtts = originalAtts.filter(a => !keptAtts.includes(a));
+              const finalAtts = [...keptAtts];
+              if(pendingAtts.length){
+                saveBtn.textContent = 'กำลังอัพโหลดไฟล์...';
+                const folder = 'site-log-issues/' + (payload.issue_no || 'unnumbered').replace(/[^a-zA-Z0-9_-]/g, '_');
+                for(const p of pendingAtts){
+                  const type = p.file.type || (/\.pdf$/i.test(p.file.name) ? 'application/pdf' : 'application/octet-stream');
+                  const url = await uploadVpBlob(folder, p.file, p.file.name, type);
+                  uploadedUrls.push(url);
+                  finalAtts.push({ url, name: p.file.name, type });
+                }
+                saveBtn.textContent = 'กำลังบันทึก...';
+              }
+              // ส่ง attachments เฉพาะเมื่อมีไฟล์แนบ/มีการเปลี่ยนแปลง หรือ DB มีคอลัมน์นี้แล้ว — ถ้ายังไม่รัน SQL เพิ่มคอลัมน์ การบันทึกปกติยังทำงานได้
+              const hasAttColumn = isEdit ? ('attachments' in item) : siteLogIssues.some(x => 'attachments' in x);
+              if(hasAttColumn || finalAtts.length || removedAtts.length) payload.attachments = finalAtts;
               if(isEdit){
                 const res = await fetch(SUPABASE_URL + '/rest/v1/site_log_issues?id=eq.' + item.id, { method:'PATCH', headers: { ...HEADERS, 'Prefer':'return=minimal' }, body: JSON.stringify(payload) });
                 if(!res.ok) throw new Error('update failed: ' + res.status + ' ' + await res.text());
@@ -4755,11 +4830,17 @@
                 const res = await fetch(SUPABASE_URL + '/rest/v1/site_log_issues', { method:'POST', headers: { ...HEADERS, 'Prefer':'return=minimal' }, body: JSON.stringify(payload) });
                 if(!res.ok) throw new Error('save failed: ' + res.status + ' ' + await res.text());
               }
+              removedAtts.forEach(a => deleteStorageObjectByUrl(a.url));
               closeModal();
               showToast(isEdit ? 'แก้ไข Issue สำเร็จ' : 'เพิ่ม Issue สำเร็จ');
               briefSavedIdx = briefIdx;
               switchModule('dash_brief');
-            }catch(e){ console.error(e); showToast('บันทึกไม่สำเร็จ: ' + e.message, true); }
+            }catch(e){
+              console.error(e);
+              uploadedUrls.forEach(url => deleteStorageObjectByUrl(url));
+              const hint = /attachments/i.test(e.message) ? ' (กรุณารัน supabase/site_log_issue_attachments.sql เพื่อเพิ่มคอลัมน์ attachments)' : '';
+              showToast('บันทึกไม่สำเร็จ: ' + e.message + hint, true);
+            }
             finally{ saveBtn.disabled = false; saveBtn.textContent = 'บันทึก'; }
           });
           document.getElementById('modalBg').classList.add('show');
@@ -4783,6 +4864,7 @@
               try{
                 const res = await fetch(SUPABASE_URL + '/rest/v1/site_log_issues?id=eq.' + item.id, { method:'DELETE', headers: HEADERS });
                 if(!res.ok) throw new Error('delete failed: ' + res.status);
+                sliAttachmentsOf(item).forEach(a => deleteStorageObjectByUrl(a.url));
                 showToast('ลบ Issue แล้ว');
                 briefSavedIdx = briefIdx;
                 switchModule('dash_brief');

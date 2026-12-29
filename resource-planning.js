@@ -465,6 +465,7 @@
     .rp-assignment-filter{display:block;max-width:180px;margin-top:3px;padding:3px 4px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--ink);font:11px var(--body)}
     .rp-type{display:inline-block;padding:2px 6px;border-radius:10px;background:#EEF2FF;color:#3730A3;font-size:10px;font-weight:700}.rp-status{font-size:10px;font-weight:700;color:var(--amber-deep)}.rp-inactive{opacity:.5}
     .rp-matrix>thead>tr>th:first-child,.rp-matrix>tbody>tr>td:first-child{position:sticky;left:0;background:#fff;z-index:2;min-width:180px}.rp-util{min-width:86px;text-align:center!important;border-left:1px solid #EEF1F4}.rp-util.good{background:#F0FDF4;color:#166534}.rp-util.near{background:#FFFBEB;color:#92400E}.rp-util.over{background:#FEF2F2;color:#B91C1C;font-weight:800}.rp-util small{display:block;font-size:9px;color:inherit;opacity:.78}.rp-mandays{min-width:110px;text-align:right!important;background:#F8FAFC;font-family:var(--mono)}.rp-mandays small{display:block;font-size:9px;color:var(--muted);font-family:var(--body);font-weight:400}
+    .rp-note.rp-matrix-note{margin:7px 13px}.rp-matrix .rp-discipline-head{position:static;background:#E8EEF6;color:var(--ink);font-size:12px;text-transform:none;letter-spacing:normal}.rp-discipline-head>span{position:sticky;left:9px}
     .rp-overload-trigger{display:block;width:100%;padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:help}
     .rp-card-head{flex-wrap:wrap}.rp-seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden;margin-right:auto;background:#fff}.rp-seg-btn{border:0;background:transparent;padding:5px 11px;font:700 11.5px var(--body);color:var(--muted);cursor:pointer}.rp-seg-btn+.rp-seg-btn{border-left:1px solid var(--line)}.rp-seg-btn.active{background:var(--charcoal);color:#fff}.rp-seg-btn:focus-visible{outline:2px solid var(--amber-deep);outline-offset:-2px}
     .rp-matrix .rp-util-day{min-width:44px;padding:6px 3px;font-size:11.5px}.rp-matrix th.rp-util-day{line-height:1.15;text-transform:none;letter-spacing:0;font-size:11.5px}.rp-matrix th.rp-util-day small{font-size:9px;font-weight:400}.rp-util.idle{color:#B6BEC8}.rp-matrix th.rp-off{background:#E2E8F0}.rp-util-day.rp-off.idle,.rp-util-day.rp-off.good{box-shadow:inset 0 0 0 999px rgba(100,116,139,.10)}
@@ -636,6 +637,7 @@
         </div>
         <div class="rp-card">
           <div class="rp-card-head"><h3>${dailyMatrix ? 'Daily Capacity — Man Power per Day' : 'Weekly Capacity — Peak per Day'}</h3><div class="rp-seg" role="group" aria-label="มุมมอง Capacity"><button type="button" class="rp-seg-btn${matrixMode==='day'?'':' active'}" data-matrix-mode="week" aria-pressed="${matrixMode!=='day'}">รายสัปดาห์</button><button type="button" class="rp-seg-btn${matrixMode==='day'?' active':''}" data-matrix-mode="day" aria-pressed="${matrixMode==='day'}">รายวัน</button></div><span class="rp-note">คลิกชื่อ Resource เพื่อดู Timesheet รายวัน · ชี้หรือคลิกช่องเพื่อดูงาน · แดง = เกิน Capacity · เหลือง = ใช้ตั้งแต่ 80%${dailyMatrix ? ' · คอลัมน์สีเทา = วันหยุด' : ''}${matrixMode==='day' && !dailyMatrix ? ` · <b class="rp-ts-alert">ช่วงยาวเกิน ${MATRIX_DAY_MAX} วัน จึงแสดงรายสัปดาห์ — เลือกช่วงให้สั้นลงเพื่อดูรายวัน</b>` : ''}</span></div>
+          <div class="rp-note rp-matrix-note">จัดกลุ่มตาม Discipline ของ Activity ที่ผูกไว้ทั้งโครงการ · ผู้รับเหมาที่ทำหลายหมวดจะแสดงในทุกหมวดที่เกี่ยวข้อง โดยแต่ละแถวยังแสดงยอดรวมของ Resource เดิม</div>
           <div class="rp-scroll">${renderMatrix(summary, dailyMatrix)}</div>
         </div>
         <div class="rp-card">
@@ -651,7 +653,30 @@
     }
     function renderMatrix(summary, daily){
       if(!summary.rows.length) return '<div class="rp-empty">ยังไม่มี Resource — เพิ่ม Resource ก่อนเริ่มวางแผน</div>';
-      const taskCodes = new Map(tasks.filter(task=>task.task_code).map(task=>[task.task_code.trim(),task.task_code]));
+      const taskByCode = new Map(tasks.filter(task=>task.task_code).map(task=>[task.task_code.trim(),task]));
+      const disciplinesByResource = new Map();
+      assignments.forEach(item=>{
+        if(item.status === 'Cancelled') return;
+        const discipline = taskByCode.get(item.task_code?.trim())?.wbs_discipline?.trim();
+        if(!discipline) return;
+        const resourceId = String(item.resource_id);
+        if(!disciplinesByResource.has(resourceId)) disciplinesByResource.set(resourceId,new Set());
+        disciplinesByResource.get(resourceId).add(discipline);
+      });
+      const rowsByDiscipline = new Map(), unclassified = [], otherResources = [];
+      summary.rows.forEach(row=>{
+        const {resource} = row;
+        const disciplines = disciplinesByResource.get(String(resource.id));
+        if(!['Labor','Subcontractor'].includes(resource.resource_type)) otherResources.push(row);
+        else if(!disciplines) unclassified.push(row);
+        else disciplines.forEach(discipline=>{
+          if(!rowsByDiscipline.has(discipline)) rowsByDiscipline.set(discipline,[]);
+          rowsByDiscipline.get(discipline).push(row);
+        });
+      });
+      const groups = [...rowsByDiscipline].sort(([a],[b])=>a.localeCompare(b,'th'));
+      if(unclassified.length) groups.push(['ไม่ระบุ Discipline',unclassified]);
+      if(otherResources.length) groups.push(['Resource อื่น ๆ',otherResources]);
       const thaiDay = ['อา','จ','อ','พ','พฤ','ศ','ส'];
       const monthFmt = new Intl.DateTimeFormat('th-TH',{month:'short',timeZone:'UTC'});
       const offDay = date => workCal ? !isWorkDay(date) : [0,6].includes(new Date(date + 'T00:00:00Z').getUTCDay());
@@ -663,7 +688,7 @@
         return `<th class="rp-util rp-util-day${offDay(week.start) ? ' rp-off' : ''}" title="${esc(title)}"><small>${showMonth ? esc(monthFmt.format(new Date(week.start + 'T00:00:00Z'))) : '&nbsp;'}</small>${week.start.slice(8)}<small>${thaiDay[weekday]}</small></th>`;
       }).join('');
       const resourceDays = sumResourceDays(assignments, rangeStart, rangeEnd, workPredicate());
-      const body = summary.rows.map(({resource,values},rowIndex)=>{
+      const renderRow = ({resource,values},rowIndex)=>{
         const days = resourceDays.get(String(resource.id)) || {total:0, inRange:0, holiday:0, inRangeHoliday:0};
         const dayUnit = /^(person|man|คน)/i.test(resource.unit || '') ? 'Man-day' : `${resource.unit || 'Unit'}-day`;
         const holidayNote = days.holiday > 0 ? `<small class="rp-hol-note">วันทำงาน ${fmt(days.total - days.holiday)} · วันหยุด ${fmt(days.holiday)}</small>` : '';
@@ -678,11 +703,13 @@
             const popupId = `rpOverload-${rowIndex}-${weekIndex}`;
             const period = value.week.start === value.week.end ? value.week.start : `${value.week.start} ถึง ${value.week.end}`;
             const ariaLabel = `${value.overloaded ? 'ดูงานที่เกิน Capacity' : 'ดูงานตามแผน'}: ${resource.name} (${period}) — ${fmt(value.peak)} / ${fmt(value.capacity)}`;
-            return `<td class="rp-util ${status}${daily ? ' rp-util-day' + (offDay(value.week.start) ? ' rp-off' : '') : ''}" data-resource-id="${esc(resource.id)}"${daily ? ` title="${esc(`${period}: ${fmt(value.peak)} / ${fmt(value.capacity)} (${Math.round(ratio*100)}%)`)}"` : ''}><button type="button" class="rp-overload-trigger" aria-controls="${popupId}" aria-expanded="false" aria-label="${esc(ariaLabel)}">${label}</button>${renderOverloadPopup(popupId,resource,value,taskCodes)}</td>`;
+            return `<td class="rp-util ${status}${daily ? ' rp-util-day' + (offDay(value.week.start) ? ' rp-off' : '') : ''}" data-resource-id="${esc(resource.id)}"${daily ? ` title="${esc(`${period}: ${fmt(value.peak)} / ${fmt(value.capacity)} (${Math.round(ratio*100)}%)`)}"` : ''}><button type="button" class="rp-overload-trigger" aria-controls="${popupId}" aria-expanded="false" aria-label="${esc(ariaLabel)}">${label}</button>${renderOverloadPopup(popupId,resource,value,taskByCode)}</td>`;
           }).join('')}
         </tr>`;
-      }).join('');
-      return `<table class="rp-table rp-matrix"><thead><tr><th>Resource</th><th class="rp-mandays" title="จำนวน × วัน ของทุก Assignment (ยกเว้น Cancelled) ตลอดทั้งโครงการ">Man-day สะสม<small>ทั้งโครงการ</small></th>${header}</tr></thead><tbody>${body}</tbody></table>`;
+      };
+      let rowIndex = 0;
+      const body = groups.map(([discipline,rows])=>`<tbody><tr><th class="rp-discipline-head" scope="rowgroup" colspan="${summary.weeks.length + 2}"><span>${esc(discipline)}</span></th></tr>${rows.map(row=>renderRow(row,rowIndex++)).join('')}</tbody>`).join('');
+      return `<table class="rp-table rp-matrix"><thead><tr><th>Resource</th><th class="rp-mandays" title="จำนวน × วัน ของทุก Assignment (ยกเว้น Cancelled) ตลอดทั้งโครงการ">Man-day สะสม<small>ทั้งโครงการ</small></th>${header}</tr></thead>${body}</table>`;
     }
     function renderOverloadGantt(value){
       const {days, rows} = buildOverloadTimeline(value,rangeStart,rangeEnd);
@@ -703,7 +730,7 @@
       </table>
       <div class="rp-note">แท่งสีน้ำเงิน = ช่วงใช้ Resource (ตัวเลข = จำนวน/วัน) · แถวรวม = ทุก Assignment ของ Resource นี้ในวันนั้น · วันที่สีแดง = เกิน Capacity</div>`;
     }
-    function renderOverloadPopup(id,resource,value,taskCodes){
+    function renderOverloadPopup(id,resource,value,taskByCode){
       const unit = esc(resource.unit);
       const title = value.overloaded ? 'งานตามแผนในวันที่เกิน Capacity' : `งานตามแผน ${value.week.start}${value.week.end !== value.week.start ? ' ถึง ' + value.week.end : ''}`;
       const days = value.overloaded ? value.overloadDays : (value.loadDays || []);
@@ -721,7 +748,7 @@
             const activity = item.activity_name || item.task_code || '-';
             const code = item.task_code && item.task_code !== activity ? ` (${esc(item.task_code)})` : '';
             const quantity = `${fmt(item.planned_qty)} ${resource.unit || ''}`.trim();
-            const linkedCode = item.task_code && taskCodes.get(item.task_code.trim());
+            const linkedCode = taskByCode.get(item.task_code?.trim())?.task_code;
             const editAssignment = viewOnly ? `<b>${esc(quantity)}</b>` : `<button type="button" class="rp-overload-action" data-assignment-id="${esc(item.id)}" aria-label="${esc(`${quantity} — แก้ไข Assignment: ${activity}`)}" title="แก้ไข Assignment"><b>${esc(quantity)}</b></button>`;
             const editActivity = viewOnly || !openLinkedActivity || !linkedCode ? '' : ` <button type="button" class="rp-overload-action" data-task-code="${esc(linkedCode)}" aria-label="${esc(`แก้ไข Activity: ${linkedCode}`)}">แก้ไข Activity</button>`;
             return `<li>${esc(activity)}${code} — ${editAssignment}${editActivity}</li>`;

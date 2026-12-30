@@ -859,6 +859,8 @@
   .gantt-head-cell{position:relative;display:grid;align-items:center;height:100%;}
   .gantt-head-cell:not(:first-child){text-align:center;color:var(--muted);}
   .gantt-label .name-line input{width:100%;min-width:0;}
+  .gantt-predecessors{font:inherit;}
+  .gantt-float{text-align:center;font-variant-numeric:tabular-nums;}
   .gantt-save-btn{flex:0 0 auto;border:none;background:transparent;cursor:pointer;font-size:13px;padding:0 2px;line-height:1;}
   .gantt-save-btn:disabled{opacity:.6;cursor:default;}
   .gantt-month-label.minor{font-size:10px;font-weight:600;color:#9AA5B1;padding-left:3px;}
@@ -1084,7 +1086,7 @@
 <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
 <script src="engineering-document-v2.js"></script>
-<script src="ms-project-gantt.js"></script>
+<script src="ms-project-gantt.js?v=20261230-1"></script>
 <script src="project-scurve.js"></script>
 <script src="work-calendar.js?v=20261222-1"></script>
 <script src="resource-planning.js?v=20261230-1"></script>
@@ -5946,6 +5948,8 @@
           data = await fetchAllRows(SUPABASE_URL + '/rest/v1/project_schedule_activities?select=*&order=sort_order.asc');
         }catch(e){ container.innerHTML = '<div class="dash-empty">โหลดข้อมูลไม่สำเร็จ: ' + escapeHtml(e.message) + '</div>'; return; }
         if(!data.length){ container.innerHTML = '<div class="dash-empty">ยังไม่มีข้อมูล Project Schedule — กรุณารันไฟล์ SQL นำเข้าข้อมูลก่อน (project_schedule_schema_and_data.sql)</div>'; return; }
+        const hasPredecessors = Object.hasOwn(data[0],'predecessors');
+        const predecessorHint = 'กรอก Activity ID คั่นด้วยจุลภาค (ค่าเริ่มต้น FS) เช่น ACT-01, ACT-02:SS+2 แล้วกดบันทึกที่แถวนั้น';
         let subActs = [];
         try{
           subActs = await fetchAllRows(SUPABASE_URL + '/rest/v1/project_schedule_sub_activities?select=*&order=sort_order.asc');
@@ -6097,7 +6101,9 @@
           { label:'Finish', width:62, min:58 },
           { label:'Dur.', width:42, min:42 },
           { label:'Weight', width:52, min:44 },
-          { label:'%', width:44, min:40 }
+          { label:'%', width:44, min:40 },
+          { label:'Predecessors', width:124, min:88 },
+          { label:'Float (วัน)', width:64, min:58 }
         ];
         let schPlanMode = 'plan';
         // ISO yyyy-mm-dd → dd/mm/yy สำหรับช่อง Start/Finish ในตาราง Gantt
@@ -6564,6 +6570,7 @@
               <button class="gantt-io-btn" id="schManDayWeightBtn" type="button" title="Preview และปรับ Weight Factor ของ Activities ตาม Man-day จาก Resource Planning">⚖️ Weight จาก Man-day</button>
               <button class="gantt-io-btn" id="schCalendarBtn" type="button" title="ตั้งค่าวันทำงานในสัปดาห์และวันหยุด — ใช้ร่วมกับ Resource Planning (${escapeHtml(window.WorkCalendar ? WorkCalendar.describe(workCal) : '')})">📅 ปฏิทินการทำงาน</button>
             </div>
+            <div id="schCpmNote" class="dash-note" role="status" hidden></div>
             <div id="schResourceFocusNotice" hidden><span id="schResourceFocusLabel" role="status"></span> <button type="button" id="schClearResourceFocus" class="gantt-io-btn">คืนมุมมองเดิม</button></div>
             <div id="schGanttHost"></div>
           </div>
@@ -6775,6 +6782,7 @@
           if(!newCode) throw new Error('Activity ID ห้ามว่าง');
           if(!f.name) throw new Error('ชื่องาน ห้ามว่าง');
           if(newCode !== oldCode && data.some(x=>x.task_code===newCode)) throw new Error('Activity ID "' + newCode + '" มีอยู่แล้วในระบบ');
+          if(newCode !== oldCode) checkPredecessorReferences(oldCode);
           const status = rollup!==null ? (pct<=0?'Not Started':(pct>=100?'Completed':'In Progress'))
             : (TV_STATUS_OPTS.includes(f.statusSel) ? f.statusSel : (pct<=0?'Not Started':(pct>=100?'Completed':'In Progress')));
           const patch = {
@@ -6828,7 +6836,13 @@
           return row;
         }
 
+        function checkPredecessorReferences(code){
+          const dependent = data.find(row=>MsProjectGantt.activityPredecessors(row.predecessors).some(link=>link.code === code));
+          if(dependent) throw new Error(`Activity ${code} เป็น Predecessor ของ ${dependent.task_code} — กรุณาแก้ลิงก์ก่อน`);
+        }
+
         async function deleteActivity(code, name){
+          checkPredecessorReferences(code);
           if(!confirm('ลบ Activity "' + code + (name ? ' — ' + name : '') + '" ออกจากตารางงาน?\nSub Activities ของงานนี้จะถูกลบไปด้วย และไม่สามารถกู้คืนได้')) return false;
           const res = await fetch(SUPABASE_URL + '/rest/v1/project_schedule_activities?task_code=eq.' + encodeURIComponent(code), {
             method:'DELETE', headers: { ...HEADERS, 'Prefer':'return=minimal' }
@@ -8331,7 +8345,8 @@
           { key:'start_date', label:'start_date' },
           { key:'end_date', label:'end_date' },
           { key:'forecast_start_date', label:'forecast_start_date' },
-          { key:'forecast_end_date', label:'forecast_end_date' }
+          { key:'forecast_end_date', label:'forecast_end_date' },
+          ...(hasPredecessors ? [{ key:'predecessors', label:'predecessors' }] : [])
         ];
         function exportColumns(rows){
           return rows.map(r=> EXPORT_COLUMNS.reduce((o,c)=>{ o[c.label] = r[c.key] ?? ''; return o; }, {}));
@@ -8488,9 +8503,14 @@
               weight_factor:replacementNumber(o.weight_factor,'weight_factor',rowNumber,1),
               progress_pct:progress,start_date:startDate,end_date:endDate,
               forecast_start_date:forecastStart,forecast_end_date:forecastEnd,
+              ...(o.predecessors !== undefined && String(o.predecessors).trim() ? {predecessors:String(o.predecessors).trim()} : {}),
               is_milestone:!startDate || !endDate,sort_order:index+1,updated_at:new Date().toISOString()
             };
           });
+          if(mainPayload.some(row=>row.predecessors)){
+            if(!hasPredecessors) throw new Error('กรุณารัน AWS/project_schedule_predecessors.sql ก่อนนำเข้า Predecessors');
+            MsProjectGantt.activityNetwork(mainPayload);
+          }
 
           const subCounters = new Map();
           const seenSubCodes = new Set();
@@ -8720,6 +8740,10 @@
           }
         }
 
+        function scheduleTotalFloat(rows){
+          return MsProjectGantt.activityTotalFloat(rows.map(row=>({...row, ...effectivePlanDates(row)})),workCal);
+        }
+
         function renderGantt(){
           const pxPerDay = ZOOM_LEVELS[schZoom];
           const timelineWidth = Math.max(600, Math.round(totalDays * pxPerDay));
@@ -8759,9 +8783,22 @@
 
           const groups = schViewMode === 'gantt' ? buildGroups(filtered) : [];
           updateToggleAllSubGroupsBtn(groups);
+          const cpmNote = document.getElementById('schCpmNote');
+          cpmNote.hidden = schViewMode !== 'gantt';
           if(schViewMode === 'table'){ renderTableView(filtered); return; }
           if(schViewMode === 'scurve'){ renderSCurve(filtered); return; }
 
+          let floatByCode = new Map();
+          if(hasPredecessors){
+            try{
+              floatByCode = scheduleTotalFloat(data);
+              cpmNote.textContent = 'Total Float (วันทำงาน) ใช้ Duration จากแผนที่เลือกและ Predecessors ทั้งโครงการ โดยไม่เลื่อนวันที่ในตาราง';
+            }catch(error){
+              cpmNote.textContent = 'คำนวณ Float ไม่สำเร็จ: ' + error.message;
+            }
+          }else{
+            cpmNote.textContent = 'เปิดใช้ Predecessors และ Float: รัน AWS/project_schedule_predecessors.sql ใน Supabase แล้วโหลดหน้าใหม่';
+          }
           const ticks = buildTicks(pxPerDay);
           const todayIso = schStatusDate || todayISO();
           const todayOff = dayOffset(todayIso);
@@ -8917,6 +8954,8 @@
                 <input type="number" class="gantt-duration-input" min="1" step="1" value="${duration}" data-code="${escapeHtml(r.task_code)}" title="Duration (วัน รวมวันเริ่มและวันจบ)">
                 <input type="number" class="gantt-weight-input" min="0" step="0.0001" value="${Number(r.weight_factor)!=null ? Number(r.weight_factor) : 1}" data-code="${escapeHtml(r.task_code)}" title="Weight Factor — ใช้ถ่วงน้ำหนัก % Progress ของกลุ่ม/โปรเจกต์">
                 <input type="number" class="gantt-progress-input" min="0" max="100" step="0.01" value="${pct}" data-code="${escapeHtml(r.task_code)}" title="${hasSub?'คำนวณจาก Sub Activities':'% ความคืบหน้า (ใส่ทศนิยมได้)'}" ${hasSub?'disabled':''}>
+                <input type="text" class="gantt-predecessors" aria-label="Predecessors: ${escapeHtml(r.task_code)}" value="${escapeHtml(r.predecessors ?? '')}" title="${predecessorHint}" ${!hasPredecessors || viewOnlyModeActive ? 'readonly' : ''}>
+                <span class="gantt-float" title="Total Float (วันทำงาน)">${floatByCode.get(r.task_code) ?? '—'}</span>
                 <button class="gantt-save-btn" data-code="${escapeHtml(r.task_code)}" title="บันทึก Start, Finish, Duration, Weight Factor และ % ความคืบหน้า">💾</button>
               </div>
             </div>`;
@@ -9135,25 +9174,31 @@
               const wf = normalizeActivityWeight(weightInput.value);
               weightInput.value = wf;
               const newStatus = val <= 0 ? 'Not Started' : (val >= 100 ? 'Completed' : 'In Progress');
+              const row = data.find(x=>x.task_code===code);
+              if(!row){ alert('ไม่พบ Activity ที่ต้องการแก้ไข: ' + code); return; }
+              const predecessors = label.querySelector('.gantt-predecessors').value.trim();
+              const changedPredecessors = hasPredecessors && predecessors !== (row.predecessors ?? '');
+              const planPatch = schPlanMode === 'forecast'
+                ? {forecast_start_date:startDate,forecast_end_date:finishDate}
+                : {start_date:startDate,end_date:finishDate};
               const origText = btn.textContent;
               btn.disabled = true; btn.textContent = '…';
               try{
+                if(changedPredecessors){
+                  scheduleTotalFloat(data.map(item=>item === row ? {...row, ...planPatch, predecessors} : item));
+                }
                 const res = await fetch(SUPABASE_URL + '/rest/v1/project_schedule_activities?task_code=eq.' + encodeURIComponent(code), {
                   method:'PATCH', headers: { ...HEADERS, 'Prefer':'return=minimal' },
                   body: JSON.stringify({
                     progress_pct: val,status_code:newStatus,weight_factor:wf,
-                    ...(schPlanMode === 'forecast'
-                      ? {forecast_start_date:startDate,forecast_end_date:finishDate}
-                      : {start_date:startDate,end_date:finishDate})
+                    ...planPatch,
+                    ...(changedPredecessors ? {predecessors:predecessors || null} : {})
                   })
                 });
                 if(!res.ok) throw new Error('บันทึกไม่สำเร็จ (' + res.status + ')');
-                const row = data.find(x=>x.task_code===code);
-                if(row){
-                  row.progress_pct = val; row.status_code = newStatus; row.weight_factor = wf;
-                  if(schPlanMode === 'forecast'){ row.forecast_start_date=startDate; row.forecast_end_date=finishDate; }
-                  else { row.start_date=startDate; row.end_date=finishDate; row.is_milestone=false; }
-                }
+                Object.assign(row,planPatch,{progress_pct:val,status_code:newStatus,weight_factor:wf});
+                if(changedPredecessors) row.predecessors = predecessors || null;
+                if(schPlanMode !== 'forecast') row.is_milestone = false;
                 btn.textContent = '✅';
                 setTimeout(()=>renderGantt(), 500);
               }catch(e){

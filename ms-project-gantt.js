@@ -578,7 +578,55 @@
     .ls-bar b{color:#92400E;} .ls-item{display:inline-flex;align-items:center;gap:6px;color:var(--ink);}
     .ls-bar .btn{padding:2px 8px;font-size:11px;flex:0 0 auto;color:var(--danger);border-color:#FECACA;}`;
 
-  const core = {parseMsProjectXml, schedule, networkDiagram, layoutNetwork, makeCalendar, parsePreds, formatPred, toMsProjectXml, toDayNum, toIso, isIsoDate, LINK_TYPES, printDocument, renderLocalStore, LOCAL_STORE_CSS};
+  function activityPredecessors(text){
+    if(!text?.trim()) return [];
+    return text.split(',').map(part=>{
+      const match = /^([^:,]+?)(?:\s*:\s*(FS|SS|FF|SF)([+-]\d+)?)?$/i.exec(part.trim());
+      const code = match?.[1].trim();
+      const lag = Number(match?.[3] || 0);
+      if(!code || !Number.isSafeInteger(lag)) throw new Error('รูปแบบ Predecessor ไม่ถูกต้อง: ' + part);
+      return {code, type:match[2]?.toUpperCase() || 'FS', lag};
+    });
+  }
+
+  function activityNetwork(rows){
+    const uidByCode = new Map(rows.map((row,index)=>[row.task_code,index + 1]));
+    const successors = rows.map(()=>[]);
+    const links = rows.map((row,i)=>activityPredecessors(row.predecessors).map(({code,type,lag})=>{
+      const uid = uidByCode.get(code);
+      if(!uid) throw new Error(`${row.task_code}: ไม่พบ Predecessor ${code}`);
+      successors[uid - 1].push(i);
+      return {uid,type,lag};
+    }));
+    const remaining = links.map(preds=>preds.length);
+    const ready = remaining.flatMap((count,i)=>count ? [] : [i]);
+    for(let i=0;i<ready.length;i++){
+      for(const next of successors[ready[i]]) if(--remaining[next] === 0) ready.push(next);
+    }
+    if(ready.length !== rows.length) throw new Error('พบ Predecessors เชื่อมโยงเป็นวงวน');
+    return links;
+  }
+
+  function activityTotalFloat(rows, calendar){
+    const links = activityNetwork(rows);
+    if(!links.some(preds=>preds.length)) return new Map();
+    const linked = new Set(links.flatMap((preds,i)=>preds.length ? [i, ...preds.map(p=>p.uid - 1)] : []));
+    const start = rows.map(row=>row.start).filter(isIsoDate).sort()[0];
+    const cal = start ? makeCalendar(calendar,start) : null;
+    const tasks = rows.flatMap((row,i)=>{
+      if(!isIsoDate(row.start) || !isIsoDate(row.end) || row.end < row.start){
+        if(linked.has(i)) throw new Error(`${row.task_code}: ต้องระบุ Start และ Finish เพื่อคำนวณ Float`);
+        return [];
+      }
+      const dur = row.is_milestone ? 0 : Math.max(1,cal.workdaysBetween(toDayNum(row.start),toDayNum(row.end)));
+      return [{uid:i + 1, level:1, dur, preds:links[i]}];
+    });
+    const info = schedule({start, calendar, tasks});
+    if(info.loop) throw new Error('ไม่สามารถคำนวณ Float จาก Predecessors ชุดนี้ได้');
+    return new Map(tasks.map(task=>[rows[task.uid - 1].task_code,task.float]));
+  }
+
+  const core = {parseMsProjectXml, schedule, networkDiagram, layoutNetwork, makeCalendar, parsePreds, formatPred, toMsProjectXml, toDayNum, toIso, isIsoDate, LINK_TYPES, printDocument, renderLocalStore, LOCAL_STORE_CSS, activityPredecessors, activityNetwork, activityTotalFloat};
 
   // ===================================================================================
   // UI: editable Gantt (task table + time-scaled chart).

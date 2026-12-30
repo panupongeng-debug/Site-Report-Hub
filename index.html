@@ -861,6 +861,12 @@
   .gantt-label .name-line input{width:100%;min-width:0;}
   .gantt-predecessors{font:inherit;}
   .gantt-float{text-align:center;font-variant-numeric:tabular-nums;}
+  .gantt-link-editable :is(.gantt-bar,.gantt-milestone){cursor:grab;touch-action:none;user-select:none;}
+  .gantt-link-dragging :is(.gantt-bar,.gantt-milestone){cursor:grabbing;}
+  .gantt-link-target{outline:2px solid #2563EB;outline-offset:2px;}
+  .gantt-dependencies{position:absolute;top:0;left:0;pointer-events:none;color:#2563EB;}
+  .gantt-dependencies :is(path.gantt-dependency,line){fill:none;stroke:currentColor;stroke-width:1.5;}
+  .gantt-dependencies line{stroke-dasharray:4 3;}
   .gantt-save-btn{flex:0 0 auto;border:none;background:transparent;cursor:pointer;font-size:13px;padding:0 2px;line-height:1;}
   .gantt-save-btn:disabled{opacity:.6;cursor:default;}
   .gantt-month-label.minor{font-size:10px;font-weight:600;color:#9AA5B1;padding-left:3px;}
@@ -8744,6 +8750,60 @@
           return MsProjectGantt.activityTotalFloat(rows.map(row=>({...row, ...effectivePlanDates(row)})),workCal);
         }
 
+        let savingDraggedPredecessor = false;
+        function bindPredecessorDrag(chart, timeline, points, preview, save){
+          const selector = '.gantt-bar[data-code],.gantt-milestone[data-code]';
+          chart.classList.add('gantt-link-editable');
+          chart.addEventListener('pointerdown',event=>{
+            const source = event.target.closest(selector);
+            if(!source || event.button !== 0 || !event.isPrimary || savingDraggedPredecessor) return;
+            const from = source.dataset.code;
+            const {clientX,clientY,pointerId} = event;
+            const listeners = new AbortController();
+            const options = {signal:listeners.signal};
+            let moved = false, target = null;
+            const targetAt = ev=>{
+              const el = document.elementFromPoint(ev.clientX,ev.clientY)?.closest(selector);
+              return chart.contains(el) && el.dataset.code !== from ? el : null;
+            };
+            const cleanup = ()=>{
+              listeners.abort();
+              target?.classList.remove('gantt-link-target');
+              chart.classList.remove('gantt-link-dragging');
+              preview.style.display = 'none';
+            };
+            document.addEventListener('pointermove',ev=>{
+              if(ev.pointerId !== pointerId) return;
+              if(!chart.isConnected || (ev.pointerType === 'mouse' && !(ev.buttons & 1))){ cleanup(); return; }
+              if(!moved && Math.hypot(ev.clientX - clientX, ev.clientY - clientY) < 5) return;
+              moved = true;
+              chart.classList.add('gantt-link-dragging');
+              const next = targetAt(ev);
+              if(next !== target){
+                target?.classList.remove('gantt-link-target');
+                target = next;
+                target?.classList.add('gantt-link-target');
+              }
+              const origin = points.get(from);
+              const rect = timeline.getBoundingClientRect();
+              preview.setAttribute('x1',origin.finish);
+              preview.setAttribute('y1',origin.y);
+              preview.setAttribute('x2',ev.clientX - rect.left);
+              preview.setAttribute('y2',ev.clientY - rect.top);
+              preview.style.display = '';
+            },options);
+            document.addEventListener('pointerup',ev=>{
+              if(ev.pointerId !== pointerId) return;
+              const to = moved ? targetAt(ev)?.dataset.code : null;
+              cleanup();
+              if(to) save(from,to);
+            },options);
+            document.addEventListener('pointercancel',ev=>{ if(ev.pointerId === pointerId) cleanup(); },options);
+            window.addEventListener('blur',cleanup,options);
+            document.addEventListener('keydown',ev=>{ if(ev.key === 'Escape') cleanup(); },options);
+          });
+        }
+
         function renderGantt(){
           const pxPerDay = ZOOM_LEVELS[schZoom];
           const timelineWidth = Math.max(600, Math.round(totalDays * pxPerDay));
@@ -8792,7 +8852,8 @@
           if(hasPredecessors){
             try{
               floatByCode = scheduleTotalFloat(data);
-              cpmNote.textContent = 'Total Float (วันทำงาน) ใช้ Duration จากแผนที่เลือกและ Predecessors ทั้งโครงการ โดยไม่เลื่อนวันที่ในตาราง';
+              cpmNote.textContent = 'Total Float (วันทำงาน) ใช้ Duration จากแผนที่เลือกและ Predecessors ทั้งโครงการ โดยไม่เลื่อนวันที่ในตาราง' +
+                (!viewOnlyModeActive ? ' · ลากแท่งงานก่อนหน้าไปวางบนแท่งงานถัดไปเพื่อเชื่อม FS' : '');
             }catch(error){
               cpmNote.textContent = 'คำนวณ Float ไม่สำเร็จ: ' + error.message;
             }
@@ -8833,6 +8894,8 @@
           let curY = 0;
           const progressPts = [];
           const progressDots = [];
+          const dependencyPoints = new Map();
+          const canDragPredecessor = hasPredecessors && !viewOnlyModeActive;
 
           function subPanelHtml(r, subRows, height){
           const rollup = rollupPoc(subRows);
@@ -8902,7 +8965,7 @@
             const hasSub = subRows.length > 0;
             const rollup = hasSub ? rollupPoc(subRows) : null;
             const pct = Math.max(0, Math.min(100, rollup===null ? Number(r.progress_pct)||0 : Math.round(rollup*100)/100));
-            const titleAttr = escapeHtml(r.task_code + ' — ' + r.task_name + ' (' + areaLabel(r.area) + ')\n' + r.status_code + '\n' + (planDates.start || r.start_date || '?') + ' → ' + (planDates.end || r.end_date || '?') + '\nดับเบิลคลิกเพื่อแก้ไข Activity');
+            const titleAttr = escapeHtml(r.task_code + ' — ' + r.task_name + ' (' + areaLabel(r.area) + ')\n' + r.status_code + '\n' + (planDates.start || r.start_date || '?') + ' → ' + (planDates.end || r.end_date || '?') + '\nดับเบิลคลิกเพื่อแก้ไข Activity' + (canDragPredecessor ? '\nลากจากงานก่อนหน้าไปยังงานถัดไป (FS)' : ''));
             const canManageSub = !r.is_milestone;
             const subExpanded = canManageSub && schExpandedSub.has(r.task_code);
             const duration = planDates.start && planDates.end ? workDaysBetween(planDates.start, planDates.end) : '';
@@ -8919,11 +8982,13 @@
             if(r.is_milestone || isOneDayActivity(r)){
               const d = planDates.end || planDates.start || r.end_date || r.start_date;
               if(d){ const left = dayOffset(d)*pxPerDay;
+                dependencyPoints.set(r.task_code,{start:left-8,finish:left+8,y:HEADER_H+curY+TASK_ROW_H/2});
                 bar = `<div class="gantt-milestone" data-code="${escapeHtml(r.task_code)}" style="left:${left}px;background:#F59E0B;" title="${titleAttr}"></div>` + barNameHtml(left + 10);
               }
             } else if(planDates.start && planDates.end){
               const sx = dayOffset(planDates.start)*pxPerDay;
               const ex = sx + Math.max(4, (dayOffset(planDates.end)-dayOffset(planDates.start))*pxPerDay);
+              dependencyPoints.set(r.task_code,{start:sx,finish:ex,y:HEADER_H+curY+TASK_ROW_H/2});
               if(pct >= 100){
                 bar = `<div class="gantt-bar" data-code="${escapeHtml(r.task_code)}" style="left:${sx}px;width:${ex-sx}px;background:#16A34A;" title="${titleAttr}"></div>` + barNameHtml(sx);
               } else {
@@ -9010,6 +9075,23 @@
           }
 
           const host = document.getElementById('schGanttHost');
+          function dependencyArrows(){
+            if(!floatByCode.size) return '';
+            return MsProjectGantt.activityNetwork(data).flatMap((links,i)=>{
+              const to = dependencyPoints.get(data[i].task_code);
+              if(!to) return [];
+              return links.flatMap(link=>{
+                const from = dependencyPoints.get(data[link.uid-1].task_code);
+                if(!from) return [];
+                const x1 = link.type[0] === 'F' ? from.finish : from.start;
+                const atStart = link.type[1] === 'S';
+                const x2 = atStart ? to.start : to.finish;
+                const approach = x2 + (atStart ? -8 : 8);
+                const middleY = (from.y + to.y)/2;
+                return `<path class="gantt-dependency" d="M${x1} ${from.y} V${middleY} H${approach} V${to.y} H${x2}" marker-end="url(#schDependencyArrow)"/>`;
+              });
+            }).join('');
+          }
           const previousChart = host.querySelector('.gantt-chart-scroll');
           const dataLeft = host.querySelector('.gantt-data-scroll')?.scrollLeft ?? 0;
           const chartLeft = previousChart?.scrollLeft ?? 0;
@@ -9039,6 +9121,10 @@
                   ${timelineRowsHtml}
                   <div class="gantt-vgrid-layer" style="top:${HEADER_H}px;" aria-hidden="true">${gridHtml}</div>
                   ${progressLineSvg}
+                  <svg class="gantt-dependencies" width="${timelineWidth}" height="${HEADER_H + curY}" aria-hidden="true">
+                    <defs><marker id="schDependencyArrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L6 3 L0 6 Z" fill="#2563EB"/></marker></defs>
+                    <g>${dependencyArrows()}</g><line style="display:none"/>
+                  </svg>
                 </div>
               </div>
             </div>`;
@@ -9054,6 +9140,51 @@
           });
           const dataScroll = split.querySelector('.gantt-data-scroll');
           const chartScroll = split.querySelector('.gantt-chart-scroll');
+          if(canDragPredecessor){
+            const timeline = chartScroll.querySelector('.gantt-timeline');
+            const dependencyLayer = timeline.querySelector('.gantt-dependencies');
+            bindPredecessorDrag(chartScroll,timeline,dependencyPoints,dependencyLayer.querySelector('line'),async(from,to)=>{
+              const row = data.find(item=>item.task_code === to);
+              const saveButton = Array.from(split.querySelectorAll('.gantt-save-btn')).find(button=>button.dataset.code === to);
+              if(!row || !saveButton){ showToast('ไม่พบ Activity ที่จะเชื่อม',true); return; }
+              if(saveButton.disabled || savingDraggedPredecessor) return;
+              const input = saveButton.closest('.gantt-label').querySelector('.gantt-predecessors');
+              const old = row.predecessors || '';
+              if(input.value.trim() !== old.trim()){
+                showToast('กรุณาบันทึก Predecessors ที่แก้ไว้ก่อนลากเชื่อม',true); return;
+              }
+              try{
+                if(/[,:]/.test(from) || from !== from.trim()) throw new Error('Activity ID นี้ใช้กับ Predecessors ไม่ได้: ' + from);
+                if(MsProjectGantt.activityPredecessors(old).some(link=>link.code === from)){
+                  showToast(`${from} เป็น Predecessor ของ ${to} อยู่แล้ว`); return;
+                }
+                const predecessors = old ? `${old}, ${from}:FS` : `${from}:FS`;
+                const nextFloat = scheduleTotalFloat(data.map(item=>item === row ? {...row,predecessors} : item));
+                savingDraggedPredecessor = true;
+                saveButton.disabled = input.readOnly = true;
+                const response = await fetch(SUPABASE_URL + '/rest/v1/project_schedule_activities?task_code=eq.' + encodeURIComponent(to),{
+                  method:'PATCH', headers:{...HEADERS,'Prefer':'return=minimal'}, body:JSON.stringify({predecessors})
+                });
+                if(!response.ok) throw new Error('บันทึกไม่สำเร็จ (' + response.status + ')');
+                row.predecessors = predecessors;
+                if(split.isConnected){
+                  input.value = predecessors;
+                  floatByCode = nextFloat;
+                  dependencyLayer.querySelector('g').innerHTML = dependencyArrows();
+                  split.querySelectorAll('.gantt-save-btn').forEach(button=>{
+                    button.closest('.gantt-label').querySelector('.gantt-float').textContent = floatByCode.get(button.dataset.code) ?? '—';
+                  });
+                }else if(cpmNote.isConnected && schViewMode === 'gantt'){
+                  renderGantt();
+                }
+                showToast(`เชื่อม ${from} → ${to} (FS) แล้ว`);
+              }catch(error){
+                showToast('เชื่อม Predecessor ไม่สำเร็จ: ' + error.message,true);
+              }finally{
+                savingDraggedPredecessor = saveButton.disabled = input.readOnly = false;
+              }
+            });
+          }
           dataScroll.scrollLeft = dataLeft;
           chartScroll.scrollLeft = chartLeft;
           chartScroll.scrollTop = dataScroll.scrollTop = scrollTop;
@@ -9178,6 +9309,9 @@
               if(!row){ alert('ไม่พบ Activity ที่ต้องการแก้ไข: ' + code); return; }
               const predecessors = label.querySelector('.gantt-predecessors').value.trim();
               const changedPredecessors = hasPredecessors && predecessors !== (row.predecessors ?? '');
+              if(changedPredecessors && savingDraggedPredecessor){
+                showToast('กำลังบันทึกลิงก์ Predecessor กรุณาลองอีกครั้ง',true); return;
+              }
               const planPatch = schPlanMode === 'forecast'
                 ? {forecast_start_date:startDate,forecast_end_date:finishDate}
                 : {start_date:startDate,end_date:finishDate};

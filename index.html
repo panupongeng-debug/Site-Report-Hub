@@ -836,9 +836,10 @@
   .gantt-today .tag{position:absolute;top:-2px;left:4px;font-size:10px;font-weight:700;color:#DC2626;background:#fff;padding:0 4px;border-radius:4px;white-space:nowrap;}
   .gantt-label .name,.gantt-head-text,.gantt-label.grp span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .gantt-task-name{display:flex;align-items:center;gap:4px;min-width:0;}
-  .gantt-resource-badge{flex:none;padding:1px 5px;border-radius:8px;background:#DCFCE7;color:#166534;font-size:10px;font-weight:700;}
+  .gantt-resource-badge{flex:none;padding:1px 5px;border:0;border-radius:8px;background:#DCFCE7;color:#166534;font:inherit;font-size:10px;font-weight:700;cursor:pointer;}
   .gantt-resource-badge.near{background:#FEF3C7;color:#92400E;}
   .gantt-resource-badge.over{background:#FEE2E2;color:#B91C1C;}
+  .gantt-resource-badge[aria-pressed="true"]{outline:2px solid currentColor;outline-offset:1px;}
   .gantt-weight-input{font-size:11px;padding:2px 3px;border:1px solid #C4B5FD;background:#F5F3FF;border-radius:5px;text-align:right;color:#5B21B6;font-weight:600;appearance:textfield;-moz-appearance:textfield;}
   /* ซ่อนปุ่มลูกศรเพิ่ม/ลด เพื่อให้ช่อง Weight แคบลงแต่ยังเห็นค่าเช่น 0.0125 ครบ */
   .gantt-weight-input::-webkit-inner-spin-button,.gantt-weight-input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0;}
@@ -6002,6 +6003,15 @@
           resourceManDayError = resourceAssignmentError;
         }
         const resourceSummaryFor = code => Array.from((resourceSummaryByTask.get(String(code ?? '').trim()) || new Map()).values());
+        function sharesResourcePeriod(code, sourceCode){
+          const taskCode = String(code ?? '').trim();
+          if(taskCode === sourceCode) return true;
+          const source = resourceSummaryByTask.get(sourceCode);
+          return resourceSummaryFor(taskCode).some(entry=>entry.periods.some(period=>
+            period.qty > 0 && period.start && period.end >= period.start &&
+            source?.get(entry.id)?.periods.some(p=>p.start && p.end >= p.start && p.start <= period.end && period.start <= p.end)
+          ));
+        }
         const resourceSummaryTitle = code => resourceSummaryFor(code)
           .map(e=> e.periods.map(p=>`${e.name} ${p.qty}${e.unit?' '+e.unit:''} · ${p.start} → ${p.end}`).join('\n')).join('\n');
         // สถานะโหลดของ Resource ในช่วงที่ผูกกับ Activity: ดูวันที่โหลดรวมสูงสุดเทียบ Capacity (เกณฑ์เดียวกับ Resource Planning)
@@ -6026,11 +6036,14 @@
           return { level, lines };
         };
         const resourceBadgeHtml = code => {
+          const taskCode = String(code ?? '').trim();
+          const pressed = schResourceFocus?.code === taskCode;
+          const action = pressed ? 'คืนมุมมองเดิม' : 'แสดงทุกงานที่ใช้ Resource เดียวกันในช่วงวันที่ทับซ้อน';
           const n = resourceSummaryFor(code).length;
           const load = resourceLoadStatus(code);
           const note = load.level === 'over' ? '\n\n⚠️ มีทีมที่ใช้เกิน Capacity (>100%)' : load.level === 'near' ? '\n\n⚠️ มีทีมที่ใช้เกิน 80% ของ Capacity' : '';
           const tip = escapeHtml('Resource ที่ผูกกับ Activity นี้:\n' + resourceSummaryTitle(code) + (load.lines.length ? '\n\nโหลดรวมทุกงานในช่วงนี้:\n' + load.lines.join('\n') : '') + note);
-          return `<span class="gantt-resource-badge${load.level?' '+load.level:''}" title="${tip}" aria-label="${tip}">Resource${n?' ('+n+')':''}</span>`;
+          return `<button type="button" class="gantt-resource-badge${load.level?' '+load.level:''}" data-code="${escapeHtml(taskCode)}" aria-pressed="${pressed}" title="${tip}&#10;&#10;${action}" aria-label="Resource: ${escapeHtml(taskCode)} — ${action}">Resource (${n})</button>`;
         };
         const resourceCellHtml = code => {
           const list = resourceSummaryFor(code);
@@ -6123,7 +6136,17 @@
         }
         let scurveCutoff = null;
         let lastFiltered = [];
-        const schCollapsed = new Set();
+        let schCollapsed = new Set();
+        let schResourceFocus = null;
+        function setResourceFocus(code){
+          if(code){
+            schResourceFocus = {code, previousCollapsed:schResourceFocus?.previousCollapsed ?? schCollapsed};
+            schCollapsed = new Set();
+          }else if(schResourceFocus){
+            schCollapsed = schResourceFocus.previousCollapsed;
+            schResourceFocus = null;
+          }
+        }
         const schExpandedSub = new Set(); // task_code ที่กำลังเปิดดู Sub Activities
         const schFilters = { pkg:'all', disc:'all', wbsDisc:'all', area:'all', statusSet: new Set(['Not Started','In Progress','Completed','Delay','Late Start']), q:'', groupBy1:'package', groupBy2:'area', sortBy:'task_code' };
         const ALL_STATUS_OPTS = ['Not Started','In Progress','Completed','Delay','Late Start'];
@@ -6541,6 +6564,7 @@
               <button class="gantt-io-btn" id="schManDayWeightBtn" type="button" title="Preview และปรับ Weight Factor ของ Activities ตาม Man-day จาก Resource Planning">⚖️ Weight จาก Man-day</button>
               <button class="gantt-io-btn" id="schCalendarBtn" type="button" title="ตั้งค่าวันทำงานในสัปดาห์และวันหยุด — ใช้ร่วมกับ Resource Planning (${escapeHtml(window.WorkCalendar ? WorkCalendar.describe(workCal) : '')})">📅 ปฏิทินการทำงาน</button>
             </div>
+            <div id="schResourceFocusNotice" hidden><span id="schResourceFocusLabel" role="status"></span> <button type="button" id="schClearResourceFocus" class="gantt-io-btn">คืนมุมมองเดิม</button></div>
             <div id="schGanttHost"></div>
           </div>
         `;
@@ -6560,7 +6584,10 @@
           schScurveToggleBtn.textContent = isScurve ? '📅 Gantt' : '📈 S-Curve';
           schScurveToggleBtn.title = isScurve ? 'กลับไปแสดง Gantt chart ตามตัวกรองปัจจุบัน' : scurveTitle;
           schScurveToggleBtn.classList.toggle('active', isScurve);
-          if(mode !== 'gantt') schLookAhead = false;
+          if(mode !== 'gantt'){
+            schLookAhead = false;
+            setResourceFocus(null);
+          }
           updateLookAheadUi();
         }
 
@@ -8697,7 +8724,9 @@
           const pxPerDay = ZOOM_LEVELS[schZoom];
           const timelineWidth = Math.max(600, Math.round(totalDays * pxPerDay));
           const qMatchedViaSub = new Set();
+          const resourceCode = schResourceFocus?.code;
           let filtered = data.filter(r=>{
+            if(resourceCode) return sharesResourcePeriod(r.task_code, resourceCode);
             if(schFilters.pkg!=='all' && r.package!==schFilters.pkg) return false;
             if(schFilters.disc!=='all' && r.discipline!==schFilters.disc) return false;
             if(schFilters.wbsDisc!=='all' && r.wbs_discipline!==schFilters.wbsDisc) return false;
@@ -8716,11 +8745,14 @@
             }
             return true;
           });
-          const lookAheadOn = schViewMode === 'gantt' && schLookAhead;
+          const lookAheadOn = schViewMode === 'gantt' && schLookAhead && !resourceCode;
           if(lookAheadOn) filtered = filtered.filter(isInLookAhead);
           // ถ้าค้นเจอจาก Sub Activity ให้เปิด panel นั้นให้ดูเลยโดยอัตโนมัติ
           qMatchedViaSub.forEach(code=> schExpandedSub.add(code));
           filtered = sortRows(filtered);
+          document.getElementById('schResourceFocusNotice').hidden = !resourceCode;
+          document.getElementById('schResourceFocusLabel').textContent = resourceCode
+            ? `Resource ของ ${resourceCode}: ${filtered.length} งานในช่วงทับซ้อน (ข้ามตัวกรองเดิมชั่วคราว)` : '';
           document.getElementById('schKpiRow').innerHTML = kpiHtml(filtered);
           updateToggleAllSubBtn();
           lastFiltered = filtered;
@@ -8973,6 +9005,14 @@
             </div>`;
 
           const split = host.querySelector('.gantt-split');
+          host.querySelectorAll('.gantt-resource-badge').forEach(button=>{
+            button.addEventListener('click',()=>{
+              const {code} = button.dataset;
+              setResourceFocus(schResourceFocus?.code === code ? null : code);
+              renderGantt();
+              Array.from(host.querySelectorAll('.gantt-resource-badge')).find(b=>b.dataset.code === code)?.focus({preventScroll:true});
+            });
+          });
           const dataScroll = split.querySelector('.gantt-data-scroll');
           const chartScroll = split.querySelector('.gantt-chart-scroll');
           dataScroll.scrollLeft = dataLeft;
@@ -9478,6 +9518,10 @@
 
         schViewToggleBtn.addEventListener('click', ()=>{
           setSchViewMode(schViewMode === 'gantt' ? 'table' : 'gantt');
+          renderGantt();
+        });
+        document.getElementById('schClearResourceFocus').addEventListener('click', ()=>{
+          setResourceFocus(null);
           renderGantt();
         });
         schScurveToggleBtn.addEventListener('click', ()=>{

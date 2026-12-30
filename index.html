@@ -8892,8 +8892,6 @@
 
           let dataRowsHtml = '', timelineRowsHtml = '';
           let curY = 0;
-          const progressPts = [];
-          const progressDots = [];
           const dependencyPoints = new Map();
           const canDragPredecessor = hasPredecessors && !viewOnlyModeActive;
 
@@ -9024,16 +9022,18 @@
                 <button class="gantt-save-btn" data-code="${escapeHtml(r.task_code)}" title="บันทึก Start, Finish, Duration, Weight Factor และ % ความคืบหน้า">💾</button>
               </div>
             </div>`;
-            timelineRowsHtml += `<div class="gantt-row" style="height:${TASK_ROW_H}px;width:${timelineWidth}px;">${bar}${todaySegHtml}</div>`;
+            let progressLineSvg = '';
             if(isEligibleForProgressLine(r)){
-              const rowTop = curY, rowMid = curY + TASK_ROW_H/2, rowBottom = curY + TASK_ROW_H;
               const px = progressX(r, pxPerDay, todayLeft);
-              // กลับมาที่เส้น "วันนี้" ก่อน แล้วค่อยลากออกไปหาจุด progress ของงานนี้ แล้วกลับเข้าเส้นวันนี้อีกครั้ง
-              progressPts.push([todayLeft, rowTop]);
-              progressPts.push([px, rowMid]);
-              progressPts.push([todayLeft, rowBottom]);
-              progressDots.push([px, rowMid]);
+              const rowMid = TASK_ROW_H/2;
+              // เส้น zigzag ทีละแถว (ไม่ใช้ SVG ก้อนเดียวทั้งตาราง) เพื่อให้ตอนพิมพ์หลายหน้าเส้นไม่หาย/ไม่เลื่อนจากแท่งงาน:
+              // ออกจากเส้น "วันนี้" ที่ขอบบนแถว ลากไปหาจุด progress ของงานนี้ แล้วกลับเข้าเส้นวันนี้ที่ขอบล่างแถว
+              progressLineSvg = `<svg class="gantt-progress-line" style="position:absolute;top:0;left:0;width:${timelineWidth}px;height:${TASK_ROW_H}px;pointer-events:none;overflow:visible;" aria-hidden="true">
+                <polyline points="${todayLeft},0 ${px},${rowMid} ${todayLeft},${TASK_ROW_H}" fill="none" stroke="#DC2626" stroke-width="1.5" stroke-dasharray="5 3" opacity=".85"/>
+                <circle cx="${px}" cy="${rowMid}" r="3" fill="#DC2626"/>
+              </svg>`;
             }
+            timelineRowsHtml += `<div class="gantt-row" style="height:${TASK_ROW_H}px;width:${timelineWidth}px;">${bar}${todaySegHtml}${progressLineSvg}</div>`;
             curY += TASK_ROW_H;
             if(subExpanded){
               const height = subPanelHeight(subRows.length);
@@ -9063,16 +9063,6 @@
 
           const gridHtml = ticks.filter(m=>m.left>0).map(m=>`<i class="gantt-vgrid${m.strong?' strong':''}" style="left:${m.left}px;"></i>`).join('');
           const ticksHtml = ticks.map(m=>`<div class="gantt-month-line${m.strong?'':' minor'}" style="left:${m.left}px;"></div><div class="gantt-month-label${m.strong?'':' minor'}" style="left:${m.left}px;">${escapeHtml(m.label)}</div>`).join('');
-
-          let progressLineSvg = '';
-          if(progressPts.length){
-            const pointsStr = todayLeft + ',0 ' + progressPts.map(p=>p[0]+','+p[1]).join(' ');
-            const dots = progressDots.map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="#DC2626"/>`).join('');
-            progressLineSvg = `<svg class="gantt-progress-line" style="position:absolute;top:${HEADER_H}px;left:0;width:${timelineWidth}px;height:${curY}px;pointer-events:none;overflow:visible;">
-              <polyline points="${pointsStr}" fill="none" stroke="#DC2626" stroke-width="1.5" stroke-dasharray="5 3" opacity=".85"/>
-              ${dots}
-            </svg>`;
-          }
 
           const host = document.getElementById('schGanttHost');
           function dependencyArrows(){
@@ -9120,7 +9110,6 @@
                   ${lookAheadHtml ? `<div class="gantt-nonwork-layer" style="top:0;" aria-hidden="true">${lookAheadHtml}</div>` : ''}
                   ${timelineRowsHtml}
                   <div class="gantt-vgrid-layer" style="top:${HEADER_H}px;" aria-hidden="true">${gridHtml}</div>
-                  ${progressLineSvg}
                   <svg class="gantt-dependencies" width="${timelineWidth}" height="${HEADER_H + curY}" aria-hidden="true">
                     <defs><marker id="schDependencyArrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L6 3 L0 6 Z" fill="#2563EB"/></marker></defs>
                     <g>${dependencyArrows()}</g><line style="display:none"/>

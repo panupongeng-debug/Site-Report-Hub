@@ -1086,7 +1086,7 @@
 <script src="ms-project-gantt.js"></script>
 <script src="project-scurve.js"></script>
 <script src="work-calendar.js?v=20261222-1"></script>
-<script src="resource-planning.js?v=20261229-1"></script>
+<script src="resource-planning.js?v=20261230-1"></script>
 <script>
   // Safety Finding — รูปที่อัพโหลดไว้ก่อนหน้า (คอลัมน์ photo_urls เดิม) ให้ถือว่าอยู่ในหมวด Open Picture
   // ใช้เฉพาะกรณีที่ยังไม่มีข้อมูลใน photo_urls_open / photo_urls_close (เรคคอร์ดเก่าที่ยังไม่เคยแก้ไข)
@@ -2044,7 +2044,7 @@
           showToast,
           viewOnly:viewOnlyModeActive,
           xlsx:window.XLSX,
-          openLinkedActivity:editActivityCode=>switchModule('dash_schedule',{editActivityCode})
+          openLinkedActivity:openScheduleActivityWindow
         });
       }
     },
@@ -13762,6 +13762,14 @@
       if(window.innerWidth <= 760) setSidebarCollapsed(true);
     }));
   }
+  function openScheduleActivityWindow(editActivityCode){
+    const url = new URL(location.href);
+    url.searchParams.set('editActivity', editActivityCode);
+    const win = window.open('', '_blank', 'popup,width=1280,height=850');
+    if(!win) throw new Error('เบราว์เซอร์บล็อกหน้าต่างใหม่ — กรุณาอนุญาต Pop-up');
+    win.opener = null;
+    win.location.replace(url.href);
+  }
   async function switchModule(id, renderOptions){
     if(typeof vpDirtyCheckFn === 'function' && vpDirtyCheckFn()){
       const choice = await vpAskSaveDiscardCancel();
@@ -14719,7 +14727,13 @@
   }
   async function startApp(){
     renderSidebarUser();
-    await init();
+    const editActivityCode = new URLSearchParams(location.search).get('editActivity');
+    if(editActivityCode){
+      setConn(true, 'เชื่อมต่อแล้ว');
+      await switchModule('dash_schedule',{editActivityCode});
+    }else{
+      await init();
+    }
   }
   (async function boot(){
     if(await requireAuth()){

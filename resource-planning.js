@@ -750,7 +750,7 @@
             const quantity = `${fmt(item.planned_qty)} ${resource.unit || ''}`.trim();
             const linkedCode = taskByCode.get(item.task_code?.trim())?.task_code;
             const editAssignment = viewOnly ? `<b>${esc(quantity)}</b>` : `<button type="button" class="rp-overload-action" data-assignment-id="${esc(item.id)}" aria-label="${esc(`${quantity} — แก้ไข Assignment: ${activity}`)}" title="แก้ไข Assignment"><b>${esc(quantity)}</b></button>`;
-            const editActivity = viewOnly || !openLinkedActivity || !linkedCode ? '' : ` <button type="button" class="rp-overload-action" data-task-code="${esc(linkedCode)}" aria-label="${esc(`แก้ไข Activity: ${linkedCode}`)}">แก้ไข Activity</button>`;
+            const editActivity = viewOnly || !openLinkedActivity || !linkedCode ? '' : ` <button type="button" class="rp-overload-action" data-task-code="${esc(linkedCode)}" aria-label="แก้ไข Activity ${esc(linkedCode)} ในหน้าต่างใหม่" title="เปิด Project Schedule (Gantt) ในหน้าต่างใหม่">แก้ไข Activity ↗</button>`;
             return `<li>${esc(activity)}${code} — ${editAssignment}${editActivity}</li>`;
           }).join('')}</ul>`).join('')}
       </div>`;
@@ -778,7 +778,7 @@
           popup.style.top = (placeBelow ? anchor.bottom : anchor.top - popup.offsetHeight)+'px';
         };
         popup.addEventListener('beforetoggle',event=>trigger.setAttribute('aria-expanded',String(event.newState==='open')));
-        popup.addEventListener('click',async event=>{
+        popup.addEventListener('click',event=>{
           const ganttEdit = event.target.closest('.rp-gantt-edit');
           if(ganttEdit){
             close();
@@ -791,7 +791,7 @@
           close();
           trigger.focus({preventScroll:true});
           if(button.dataset.taskCode){
-            try{ await openLinkedActivity(button.dataset.taskCode); }
+            try{ openLinkedActivity(button.dataset.taskCode); }
             catch(error){ showToast('เปิด Activity ไม่สำเร็จ: ' + error.message,true); }
           }else{
             editAssignment(button.dataset.assignmentId);
@@ -1213,7 +1213,7 @@
       }
       const dialog = openDialog('แก้จำนวนรายวัน — ' + resource.name, `
         <form class="rp-form" id="rpDailyQtyForm"><div class="rp-form-error" id="rpDialogError"></div>
-          <div class="rp-note" style="margin:0 0 8px"><b>${esc(title)}</b> · ${esc(spanStart)} → ${esc(spanEnd)} · Capacity ${fmt(capacity)} ${esc(resource.unit || '')}/วัน${task ? ' · ช่วงรวมวันที่ของ Activity' : ''}${taskCode && openLinkedActivity && !viewOnly ? ` <button type="button" class="rp-gantt-link" id="rpOpenGantt" title="ปิดหน้าต่างนี้แล้วเปิด Activity ${esc(taskCode)} ใน Project Schedule (Gantt)">📅 แก้แผนใน Gantt ↗</button>` : ''}</div>
+          <div class="rp-note" style="margin:0 0 8px"><b>${esc(title)}</b> · ${esc(spanStart)} → ${esc(spanEnd)} · Capacity ${fmt(capacity)} ${esc(resource.unit || '')}/วัน${task ? ' · ช่วงรวมวันที่ของ Activity' : ''}${taskCode && openLinkedActivity && !viewOnly ? ` <button type="button" class="rp-gantt-link" id="rpOpenGantt" title="เปิด Activity ${esc(taskCode)} ใน Project Schedule (Gantt) หน้าต่างใหม่">📅 แก้แผนใน Gantt ↗</button>` : ''}</div>
           <div class="rp-daily-fill">
             <div class="rp-field"><label>จาก</label><input type="date" id="rpFillFrom" min="${spanStart}" max="${spanEnd}" value="${spanStart}"></div>
             <div class="rp-field"><label>ถึง</label><input type="date" id="rpFillTo" min="${spanStart}" max="${spanEnd}" value="${spanEnd}"></div>
@@ -1273,12 +1273,10 @@
       });
       updateFillHint();
       const returnBack = () => { if(afterClose) afterClose(); };
-      const initialDays = JSON.stringify(readDays());
-      dialog.querySelector('#rpOpenGantt')?.addEventListener('click',async()=>{
-        if(JSON.stringify(readDays()) !== initialDays && !window.confirm('จำนวนรายวันที่แก้ไว้ยังไม่ได้บันทึก — ออกไปหน้า Gantt โดยไม่บันทึก?')) return;
-        closeDialog();
-        try{ await openLinkedActivity(taskCode); }
-        catch(error){ showToast('เปิด Activity ไม่สำเร็จ: ' + error.message,true); }
+      dialog.querySelector('#rpOpenGantt')?.addEventListener('click',()=>{
+        dialog.querySelector('#rpDialogError').classList.remove('show');
+        try{ openLinkedActivity(taskCode); }
+        catch(error){ showFormError('เปิด Activity ไม่สำเร็จ: ' + error.message); }
       });
       dialog.querySelector('[data-close]').addEventListener('click',()=>{ closeDialog(); returnBack(); });
       dialog.querySelector('.rp-dialog-close').addEventListener('click',returnBack);

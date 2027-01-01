@@ -147,7 +147,11 @@
     // index(day) = position of the first working day on/after `day` (the start of that working day).
     const index = day => indexOfDay[Math.max(0, Math.min(span, day - base))];
     const dayAt = i => workDays[Math.max(0, Math.min(workDays.length - 1, i))];
-    return {isWork, index, dayAt, workdaysBetween: (fromDay, toDayInclusive) => index(toDayInclusive + 1) - index(fromDay)};
+    return {isWork, index, dayAt, contains: day=>day >= base && day < base + span, workdaysBetween: (fromDay, toDayInclusive) => index(toDayInclusive + 1) - index(fromDay)};
+  }
+
+  function linkedStart(type, lag, start, finish, duration){
+    return (type[0] === 'F' ? finish : start) + lag - (type[1] === 'F' ? duration : 0);
   }
 
   function structure(tasks){
@@ -210,10 +214,7 @@
         if(cdate && (task.ctype === 6)) start = Math.max(start, finishPoint(cdate, d) - d);
         leafLinks[i].forEach(link=>{
           const p = link.p;
-          if(link.type === 'FS') start = Math.max(start, e[p] + link.lag);
-          else if(link.type === 'SS') start = Math.max(start, s[p] + link.lag);
-          else if(link.type === 'FF') start = Math.max(start, e[p] + link.lag - d);
-          else if(link.type === 'SF') start = Math.max(start, s[p] + link.lag - d);
+          if(LINK_TYPES.includes(link.type)) start = Math.max(start,linkedStart(link.type,link.lag,s[p],e[p],d));
         });
         if(cdate && task.ctype === 2) start = cal.index(toDayNum(cdate));
         if(cdate && task.ctype === 3) start = finishPoint(cdate, d) - d;
@@ -581,7 +582,7 @@
   function activityPredecessors(text){
     if(!text?.trim()) return [];
     return text.split(',').map(part=>{
-      const match = /^([^:,]+?)(?:\s*:\s*(FS|SS|FF|SF)([+-]\d+)?)?$/i.exec(part.trim());
+      const match = /^([^:,]+?)(?:\s*:\s*(FS|SS|FF|SF)(?:([+-]\d+)d?)?)?$/i.exec(part.trim());
       const code = match?.[1].trim();
       const lag = Number(match?.[3] || 0);
       if(!code || !Number.isSafeInteger(lag)) throw new Error('รูปแบบ Predecessor ไม่ถูกต้อง: ' + part);
@@ -589,14 +590,14 @@
     });
   }
 
-  function activityNetwork(rows){
+  function activityGraph(rows){
     const uidByCode = new Map(rows.map((row,index)=>[row.task_code,index + 1]));
     const successors = rows.map(()=>[]);
     const links = rows.map((row,i)=>activityPredecessors(row.predecessors).map(({code,type,lag})=>{
       const uid = uidByCode.get(code);
       if(!uid) throw new Error(`${row.task_code}: ไม่พบ Predecessor ${code}`);
       successors[uid - 1].push(i);
-      return {uid,type,lag};
+      return {uid,type,lag,code};
     }));
     const remaining = links.map(preds=>preds.length);
     const ready = remaining.flatMap((count,i)=>count ? [] : [i]);
@@ -604,7 +605,163 @@
       for(const next of successors[ready[i]]) if(--remaining[next] === 0) ready.push(next);
     }
     if(ready.length !== rows.length) throw new Error('พบ Predecessors เชื่อมโยงเป็นวงวน');
-    return links;
+    return {links, order:ready};
+  }
+
+  function activityNetwork(rows){
+    return activityGraph(rows).links;
+  }
+
+  const activityConstraint = row=>{
+    const type = Number(row.constraint_type) || 0;
+    return {type, date:hasConstraintDate(type) && isIsoDate(row.constraint_date) ? row.constraint_date : null};
+  };
+
+  function activityDatePoints(cal){
+    return row=>{
+      if(!isIsoDate(row.start) || !isIsoDate(row.end) || row.end < row.start){
+        throw new Error(`${row.task_code}: ต้องระบุ Start และ Finish เพื่อคำนวณการเลื่อนวัน`);
+      }
+      const first = toDayNum(row.start), last = toDayNum(row.end);
+      if(!cal.contains(first) || !cal.contains(last)) throw new Error(`${row.task_code}: วันที่อยู่นอกช่วงปฏิทิน`);
+      const start = cal.index(row.is_milestone ? last : first);
+      const duration = row.is_milestone ? 0 : Math.max(1,cal.workdaysBetween(first,last));
+      return {start,duration,finish:row.is_milestone ? start : cal.index(last + 1)};
+    };
+  }
+
+  function activityScheduleContext(before, rows, calendar){
+    const {links,order} = activityGraph(rows);
+    const original = new Map(before.map(row=>[row.task_code,row]));
+    const edited = rows.map(row=>{
+      const old = original.get(row.task_code);
+      if(!old) return true;
+      const a = activityConstraint(old), b = activityConstraint(row);
+      return old.start !== row.start || old.end !== row.end || (old.predecessors ?? '') !== (row.predecessors ?? '')
+        || a.type !== b.type || a.date !== b.date;
+    });
+    const anchor = rows.map(row=>row.start).filter(isIsoDate).sort()[0];
+    const cal = anchor && edited.some(Boolean) ? makeCalendar(calendar,anchor) : null;
+    return {links,order,original,edited,cal,datePoints:cal && activityDatePoints(cal)};
+  }
+
+  // Start index the constraint demands: {min} pushes later (SNET/FNET), {fixed} pins the date (MSO/MFO).
+  function constraintStart(row, cal, duration){
+    const {type,date} = activityConstraint(row);
+    if(!date) return null;
+    const day = toDayNum(date);
+    if(!cal.contains(day)) throw new Error(`${row.task_code}: วันที่ Constraint อยู่นอกช่วงปฏิทิน`);
+    const atStart = cal.index(day);
+    const atFinish = duration ? cal.index(day + 1) - duration : atStart;
+    if(type === 4) return {min:atStart};
+    if(type === 6) return {min:atFinish};
+    if(type === 2) return {fixed:atStart};
+    if(type === 3) return {fixed:atFinish};
+    return null;
+  }
+
+  function activityDateShifts(before, rows, calendar){
+    const {links,order,original,edited,cal,datePoints} = activityScheduleContext(before,rows,calendar);
+    const shifted = new Map();
+    if(!cal) return shifted;
+    for(const i of order){
+      const row = rows[i], preds = links[i];
+      const hasConstraint = !!activityConstraint(row).date;
+      if((!preds.length && !hasConstraint) || (!edited[i] && !preds.some(({uid,type})=>{
+        const predecessor = rows[uid - 1];
+        const result = shifted.get(predecessor.task_code) || predecessor;
+        const old = original.get(predecessor.task_code);
+        const key = predecessor.is_milestone || type[0] === 'F' ? 'end' : 'start';
+        return result[key] > (old?.[key] || '');
+      }))) continue;
+      const current = datePoints(row);
+      let earliest = current.start;
+      let snapToWorkday = false;
+      for(const {uid,type,lag} of preds){
+        const predecessor = rows[uid - 1];
+        const source = datePoints({...predecessor,...shifted.get(predecessor.task_code)});
+        const required = linkedStart(type,lag,source.start,source.finish,current.duration);
+        earliest = Math.max(earliest,required);
+        if(required === current.start){
+          const atFinish = type[1] === 'F';
+          const minimumDay = cal.dayAt(required + (atFinish ? Math.max(0,current.duration - 1) : 0));
+          const actualDay = toDayNum(atFinish || row.is_milestone ? row.end : row.start);
+          if(actualDay < minimumDay) snapToWorkday = true;
+        }
+      }
+      const constraint = constraintStart(row,cal,current.duration);
+      if(constraint?.min !== undefined) earliest = Math.max(earliest,constraint.min);
+      if(constraint?.fixed !== undefined) earliest = constraint.fixed;
+      if(earliest === current.start && !snapToWorkday) continue;
+      shiftTo(row,earliest,current.duration);
+    }
+    function shiftTo(row,start,duration){
+      const endIndex = start + Math.max(0,duration - 1);
+      const startDay = cal.dayAt(start), endDay = cal.dayAt(endIndex);
+      if(cal.index(startDay) !== start || cal.index(endDay) !== endIndex){
+        throw new Error(`${row.task_code}: วันที่หลังปรับอยู่นอกช่วงปฏิทิน`);
+      }
+      shifted.set(row.task_code,{start:toIso(startDay),end:toIso(endDay)});
+    }
+
+    // As late as possible: after the forward pass, push each affected ALAP task to the latest start its
+    // successors allow (or the project finish when it has none), never earlier than its predecessors permit.
+    const alap = order.filter(i=>activityConstraint(rows[i]).type === 1);
+    if(!alap.length) return shifted;
+    const points = i=>datePoints({...rows[i],...shifted.get(rows[i].task_code)});
+    const successors = rows.map(()=>[]);
+    links.forEach((preds,j)=>preds.forEach(({uid,type,lag})=>successors[uid - 1].push({j,type,lag})));
+    const touched = i=>edited[i] || shifted.has(rows[i].task_code);
+    let projectEnd = -Infinity;
+    rows.forEach((row,i)=>{
+      if(!isIsoDate(row.start) || !isIsoDate(row.end) || row.end < row.start) return;
+      let p;
+      try{ p = points(i); }catch{ return; }
+      projectEnd = Math.max(projectEnd,p.duration ? p.finish : p.start + 1);
+    });
+    for(const i of alap.reverse()){
+      if(!touched(i) && !links[i].some(({uid})=>touched(uid - 1)) && !successors[i].some(({j})=>touched(j))) continue;
+      const current = points(i), d = current.duration;
+      let latest = projectEnd - Math.max(1,d);
+      for(const {j,type,lag} of successors[i]){
+        const next = points(j);
+        latest = Math.min(latest,next.start - lag + (type[1] === 'F' ? next.duration : 0) - (type[0] === 'F' ? d : 0));
+      }
+      let earliest = -Infinity;
+      for(const {uid,type,lag} of links[i]){
+        const source = points(uid - 1);
+        earliest = Math.max(earliest,linkedStart(type,lag,source.start,source.finish,d));
+      }
+      const target = Math.max(latest,earliest);
+      if(target !== current.start) shiftTo(rows[i],target,d);
+    }
+    return shifted;
+  }
+
+  // When dates are kept, rewrite only the violated links of the edit with a negative
+  // workday lag (e.g. A:FS-3d) so the relationship matches the current dates.
+  function activityLagAdjustments(before, rows, calendar){
+    const {links,edited,cal,datePoints} = activityScheduleContext(before,rows,calendar);
+    const result = new Map();
+    if(!cal) return result;
+    rows.forEach((row,i)=>{
+      const preds = links[i];
+      if(!preds.length || (!edited[i] && !preds.some(({uid})=>edited[uid - 1]))) return;
+      const current = datePoints(row);
+      const parts = row.predecessors.split(',');
+      let changed = false;
+      preds.forEach(({uid,type,lag,code},k)=>{
+        if(!edited[i] && !edited[uid - 1]) return;
+        const source = datePoints(rows[uid - 1]);
+        const required = linkedStart(type,lag,source.start,source.finish,current.duration);
+        if(required <= current.start) return;
+        const next = lag - (required - current.start);
+        parts[k] = parts[k].match(/^\s*/)[0] + code + ':' + type + (next ? (next > 0 ? '+' : '') + next + 'd' : '');
+        changed = true;
+      });
+      if(changed) result.set(row.task_code,parts.join(','));
+    });
+    return result;
   }
 
   function activityTotalFloat(rows, calendar){
@@ -619,14 +776,15 @@
         return [];
       }
       const dur = row.is_milestone ? 0 : Math.max(1,cal.workdaysBetween(toDayNum(row.start),toDayNum(row.end)));
-      return [{uid:i + 1, level:1, dur, preds:links[i]}];
+      const constraint = activityConstraint(row);
+      return [{uid:i + 1, level:1, dur, preds:links[i], ctype:constraint.type, cdate:constraint.date}];
     });
     const info = schedule({start, calendar, tasks});
     if(info.loop) throw new Error('ไม่สามารถคำนวณ Float จาก Predecessors ชุดนี้ได้');
     return new Map(tasks.map(task=>[rows[task.uid - 1].task_code,task.float]));
   }
 
-  const core = {parseMsProjectXml, schedule, networkDiagram, layoutNetwork, makeCalendar, parsePreds, formatPred, toMsProjectXml, toDayNum, toIso, isIsoDate, LINK_TYPES, printDocument, renderLocalStore, LOCAL_STORE_CSS, activityPredecessors, activityNetwork, activityTotalFloat};
+  const core = {parseMsProjectXml, schedule, networkDiagram, layoutNetwork, makeCalendar, parsePreds, formatPred, toMsProjectXml, toDayNum, toIso, isIsoDate, LINK_TYPES, printDocument, renderLocalStore, LOCAL_STORE_CSS, activityPredecessors, activityNetwork, activityTotalFloat, activityDateShifts, activityLagAdjustments, CONSTRAINTS, hasConstraintDate};
 
   // ===================================================================================
   // UI: editable Gantt (task table + time-scaled chart).

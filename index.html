@@ -854,21 +854,28 @@
   .gantt-date-short{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:10.5px;font-family:var(--mono);color:var(--charcoal);pointer-events:none;white-space:nowrap;}
   .gantt-date-short:empty::before{content:"—";color:var(--muted);}
   .gantt-duration-input{font-size:10px;padding:2px 3px;border:1px solid var(--border);border-radius:5px;text-align:right;}
-  .gantt-label-head,.gantt-label .name-line{display:grid;grid-template-columns:var(--gantt-columns) 20px;gap:4px;align-items:center;}
+  .gantt-label-head,.gantt-label .name-line{display:grid;grid-template-columns:var(--gantt-columns);gap:4px;align-items:center;}
   .gantt-label-head{height:100%;font-size:9.5px;}
   .gantt-head-cell{position:relative;display:grid;align-items:center;height:100%;}
   .gantt-head-cell:not(:first-child){text-align:center;color:var(--muted);}
   .gantt-label .name-line input{width:100%;min-width:0;}
   .gantt-predecessors{font:inherit;}
   .gantt-float{text-align:center;font-variant-numeric:tabular-nums;}
-  .gantt-link-editable :is(.gantt-bar,.gantt-milestone){cursor:grab;touch-action:none;user-select:none;}
-  .gantt-link-dragging :is(.gantt-bar,.gantt-milestone){cursor:grabbing;}
+  .gantt-link-editable :is(.gantt-bar,.gantt-milestone,.gantt-link-end){cursor:grab;touch-action:none;user-select:none;}
+  .gantt-link-end{position:absolute;top:15px;width:10px;height:10px;border:2px solid #2563EB;border-radius:50%;background:#fff;z-index:2;opacity:0;pointer-events:none;}
+  .gantt-link-editable .gantt-row:hover .gantt-link-end,.gantt-link-dragging .gantt-link-end.gantt-link-target{opacity:1;pointer-events:auto;}
+  .gantt-link-dragging :is(.gantt-bar,.gantt-milestone,.gantt-link-end){cursor:grabbing;}
+  .gantt-link-dragging .gantt-link-end{pointer-events:auto;}
+  @media (hover:none){.gantt-link-editable .gantt-link-end{opacity:1;pointer-events:auto;}}
+  @media print{.gantt-link-end{display:none;}}
   .gantt-link-target{outline:2px solid #2563EB;outline-offset:2px;}
   .gantt-dependencies{position:absolute;top:0;left:0;pointer-events:none;color:#2563EB;}
   .gantt-dependencies :is(path.gantt-dependency,line){fill:none;stroke:currentColor;stroke-width:1.5;}
   .gantt-dependencies line{stroke-dasharray:4 3;}
-  .gantt-save-btn{flex:0 0 auto;border:none;background:transparent;cursor:pointer;font-size:13px;padding:0 2px;line-height:1;}
-  .gantt-save-btn:disabled{opacity:.6;cursor:default;}
+  .gantt-reschedule{width:min(720px,calc(100% - 24px));border:0;padding:0;color:var(--ink);}
+  .gantt-reschedule::backdrop{background:rgba(15,23,42,.5);}
+  .gantt-label.task.gantt-saving{opacity:.65;}
+  .gantt-label.task.gantt-save-error{box-shadow:inset 3px 0 0 #DC2626;}
   .gantt-month-label.minor{font-size:10px;font-weight:600;color:#9AA5B1;padding-left:3px;}
   .gantt-month-line.minor{background:#F4F6F8;}
   .gantt-label.grp.sub{padding-left:26px;background:#FAFBFC;font-weight:600;font-size:11.5px;}
@@ -944,6 +951,10 @@
     <div class="sidebar-group">
       <div class="sidebar-group-label">🗃️ Data Base</div>
       <div id="navDatabase"></div>
+    </div>
+    <div class="sidebar-group">
+      <div class="sidebar-group-label">📐 Pivot Project</div>
+      <div id="navPivotProject"></div>
     </div>
     <div class="sidebar-group">
       <div class="sidebar-group-label">📊 Dashboard</div>
@@ -1273,7 +1284,7 @@
     const vostyle = document.createElement('style');
     vostyle.textContent = `
       /* โหมดดูอย่างเดียว — ซ่อนปุ่ม/ช่องกรอกที่ใช้แก้ไข/เพิ่ม/ลบ/นำเข้าข้อมูล (รู้จักชื่อ class/id แน่ชัด) */
-      .view-only-mode .gantt-save-btn, .view-only-mode .gantt-task-del-btn,
+      .view-only-mode .gantt-task-del-btn,
       .view-only-mode .sa-save-btn, .view-only-mode .sa-save-all-btn, .view-only-mode .sa-add-btn, .view-only-mode .sa-del-btn,
       .view-only-mode .tv-save-btn, .view-only-mode .tv-save-all-btn, .view-only-mode .tv-del-btn,
       .view-only-mode .list-add-btn, .view-only-mode .kpi-addrow, .view-only-mode .btn-add,
@@ -5955,7 +5966,14 @@
         }catch(e){ container.innerHTML = '<div class="dash-empty">โหลดข้อมูลไม่สำเร็จ: ' + escapeHtml(e.message) + '</div>'; return; }
         if(!data.length){ container.innerHTML = '<div class="dash-empty">ยังไม่มีข้อมูล Project Schedule — กรุณารันไฟล์ SQL นำเข้าข้อมูลก่อน (project_schedule_schema_and_data.sql)</div>'; return; }
         const hasPredecessors = Object.hasOwn(data[0],'predecessors');
-        const predecessorHint = 'กรอก Activity ID คั่นด้วยจุลภาค (ค่าเริ่มต้น FS) เช่น ACT-01, ACT-02:SS+2 แล้วกดบันทึกที่แถวนั้น';
+        const hasConstraints = Object.hasOwn(data[0],'constraint_type');
+        const constraintLabel = row=>{
+          const type = Number(row.constraint_type) || 0;
+          if(!type) return '';
+          const label = MsProjectGantt.CONSTRAINTS.find(c=>c.v === type)?.label || '';
+          return MsProjectGantt.hasConstraintDate(type) ? label + ' ' + (row.constraint_date || '') : label;
+        };
+        const predecessorHint = 'กรอก Activity ID คั่นด้วยจุลภาค (ค่าเริ่มต้น FS) เช่น ACT-01, ACT-02:SS+2d, ACT-03:FS-3d ระบบจะบันทึกอัตโนมัติเมื่อออกจากช่อง';
         let subActs = [];
         try{
           subActs = await fetchAllRows(SUPABASE_URL + '/rest/v1/project_schedule_sub_activities?select=*&order=sort_order.asc');
@@ -6431,14 +6449,17 @@
           return val;
         }
 
-        // full project date range (fixed regardless of filter, ทำให้แกนเวลาไม่ขยับเวลากรอง)
-        const allDates = [];
-        data.forEach(r=>{ if(r.start_date) allDates.push(r.start_date); if(r.end_date) allDates.push(r.end_date); });
-        allDates.sort();
-        const minDateStr = allDates[0], maxDateStr = allDates[allDates.length-1];
-        const minDate = new Date(minDateStr + 'T00:00:00');
-        const maxDate = new Date(maxDateStr + 'T00:00:00');
-        const totalDays = Math.max(1, Math.round((maxDate - minDate) / 86400000) + 1);
+        // Full project date range, independent of filters or the visible plan.
+        let minDateStr, maxDateStr, minDate, maxDate, totalDays;
+        function refreshScheduleRange(){
+          const dates = data.flatMap(r=>[r.start_date,r.end_date,r.forecast_start_date,r.forecast_end_date]).filter(Boolean).sort();
+          minDateStr = dates[0] || todayISO();
+          maxDateStr = dates.at(-1) || minDateStr;
+          minDate = new Date(minDateStr + 'T00:00:00');
+          maxDate = new Date(maxDateStr + 'T00:00:00');
+          totalDays = Math.max(1, Math.round((maxDate - minDate) / 86400000) + 1);
+        }
+        refreshScheduleRange();
         const dayOffset = (dstr) => Math.round((new Date(dstr+'T00:00:00') - minDate) / 86400000);
 
         // % ความคืบหน้าถ่วงน้ำหนักด้วย Weight Factor ของแต่ละ Activity ID — ใช้แทนการนับสัดส่วนงานที่เสร็จแบบเท่าๆกัน
@@ -7555,6 +7576,10 @@
               <div class="list-row"><label style="flex:0 0 140px;font-size:12.5px;color:var(--muted);">Forecast Plan Finish</label><input type="date" id="natForecastEnd" value="${editRow?.forecast_end_date||''}" style="flex:1 1 auto;min-width:0;"></div>
               <div class="list-row"><label style="flex:0 0 140px;font-size:12.5px;color:var(--muted);">Weight Factor</label><input type="number" id="natWeight" step="0.0001" min="0" value="${editRow?.weight_factor ?? 1}" style="flex:1 1 auto;min-width:0;"></div>
               <div class="list-row"><label style="flex:0 0 140px;font-size:12.5px;color:var(--muted);">Milestone?</label><input type="checkbox" id="natMilestone" style="flex:0 0 auto;" ${editRow?.is_milestone?'checked':''}></div>
+              ${!isEditing ? '' : hasConstraints ? `
+              <div class="list-row"><label for="natCtype" style="flex:0 0 140px;font-size:12.5px;color:var(--muted);">📌 Constraint</label><select id="natCtype" style="flex:1 1 auto;min-width:0;">${MsProjectGantt.CONSTRAINTS.map(c=>`<option value="${c.v}" ${c.v === (Number(editRow.constraint_type) || 0) ? 'selected' : ''}>${c.label}</option>`).join('')}</select></div>
+              <div class="list-row"><label for="natCdate" style="flex:0 0 140px;font-size:12.5px;color:var(--muted);">Constraint Date</label><input type="date" id="natCdate" value="${escapeHtml(editRow.constraint_date||'')}" style="flex:1 1 auto;min-width:0;"></div>`
+              : '<div class="list-row"><small style="color:var(--muted);">📌 ต้องการใช้ Constraint กรุณารัน SQL project_schedule_constraints.sql ใน Supabase ก่อน</small></div>'}
             </div>
             <div class="btn-row">
               <button class="btn btn-primary" id="natSaveBtn">${isEditing?'บันทึกการแก้ไข':'บันทึก Activity ใหม่'}</button>
@@ -7565,6 +7590,21 @@
           document.getElementById('natCancelBtn').addEventListener('click', closeModal);
           document.getElementById('natSaveBtn').addEventListener('click', ()=> isEditing ? submitEditTask(editRow, keepActivityId) : submitNewTask());
           document.getElementById('natGoGanttBtn')?.addEventListener('click', ()=> goToGanttActivity(editRow.task_code));
+          const ctypeSelect = document.getElementById('natCtype');
+          if(ctypeSelect){
+            const cdateInput = document.getElementById('natCdate');
+            const syncConstraintDate = ()=>{
+              const needsDate = MsProjectGantt.hasConstraintDate(Number(ctypeSelect.value));
+              cdateInput.disabled = !needsDate;
+              if(!needsDate) cdateInput.value = '';
+              else if(!cdateInput.value){
+                const mustFinish = ['3','6'].includes(ctypeSelect.value);
+                cdateInput.value = (mustFinish ? editRow.end_date : editRow.start_date) || '';
+              }
+            };
+            ctypeSelect.addEventListener('change',syncConstraintDate);
+            syncConstraintDate();
+          }
           if(keepActivityId) document.getElementById('natName').focus();
         }
 
@@ -7660,6 +7700,16 @@
           const btn = document.getElementById('natSaveBtn');
           const origText = btn.textContent;
           if(!code || !name){ alert('กรุณากรอก Activity ID และชื่องาน ให้ครบ'); return; }
+          const ctypeSelect = document.getElementById('natCtype');
+          const constraint = ctypeSelect ? {
+            constraint_type:Number(ctypeSelect.value),
+            constraint_date:document.getElementById('natCdate').value || null
+          } : null;
+          if(constraint && MsProjectGantt.hasConstraintDate(constraint.constraint_type) && !constraint.constraint_date){
+            alert('กรุณาระบุ Constraint Date'); return;
+          }
+          const constraintChanged = constraint && (constraint.constraint_type !== (Number(editRow.constraint_type) || 0)
+            || constraint.constraint_date !== (editRow.constraint_date || null));
           btn.disabled = true; btn.textContent = 'กำลังบันทึก...';
           try{
             await saveActivityRowFull(editRow.task_code, {
@@ -7678,6 +7728,14 @@
               isMilestone:document.getElementById('natMilestone').checked
             });
             closeModal();
+            const saved = data.find(row=>row.task_code === code);
+            if(constraintChanged && saved){
+              try{
+                if(!await saveGanttEdit(saved,constraint,true)) showToast('ยกเลิกแล้ว — ไม่ได้บันทึก Constraint',true);
+              }catch(error){
+                showToast('บันทึก Constraint ไม่สำเร็จ: ' + error.message,true);
+              }
+            }
             renderGantt();
           }catch(error){
             alert('บันทึกการแก้ไขไม่สำเร็จ: ' + error.message);
@@ -8750,14 +8808,143 @@
           return MsProjectGantt.activityTotalFloat(rows.map(row=>({...row, ...effectivePlanDates(row)})),workCal);
         }
 
-        let savingDraggedPredecessor = false;
+        const ganttDateFields = {
+          plan:['start_date','end_date'],
+          forecast:['forecast_start_date','forecast_end_date']
+        };
+        const ganttPlanLabels = {plan:'Plan',forecast:'Forecast Plan',both:'Plan และ Forecast Plan'};
+
+        function ganttShiftOptions(draft){
+          const calculate = (mode,rows)=>{
+            const dated = list=>list.map(row=>({...row,...effectivePlanDates(row,mode)}));
+            const target = dated(rows);
+            const shifts = MsProjectGantt.activityDateShifts(dated(data),target,workCal);
+            return target.flatMap(row=>shifts.has(row.task_code)
+              ? [{code:row.task_code,mode,old:{start:row.start,end:row.end},next:shifts.get(row.task_code)}]
+              : []);
+          };
+          const plan = calculate('plan',draft);
+          const forecast = calculate('forecast',draft);
+          const afterPlan = new Map(plan.map(({code,next})=>[code,next]));
+          const bothForecast = plan.length ? calculate('forecast',draft.map(row=>{
+            const next = afterPlan.get(row.task_code);
+            return next ? {...row,start_date:next.start,end_date:next.end} : row;
+          })) : forecast;
+          return new Map([['plan',plan],['forecast',forecast],['both',[...plan,...bothForecast]]]);
+        }
+
+        function confirmGanttShifts(options,lags){
+          const dialog = document.createElement('dialog');
+          dialog.className = 'modal gantt-reschedule';
+          dialog.setAttribute('aria-labelledby','ganttRescheduleTitle');
+          const lagNote = lags.size ? `<div><b>หากเลือก “บันทึกโดยไม่เลื่อน”</b> ระบบจะปรับ Lag ให้ตรงกับวันที่ปัจจุบันตาม ${ganttPlanLabels[schPlanMode]}:
+              <table><thead><tr><th>Activity</th><th>Predecessors เดิม</th><th>Predecessors ใหม่</th></tr></thead><tbody>${
+                [...lags].map(([code,{old,next}])=>`<tr><td>${escapeHtml(code)}</td><td>${escapeHtml(old)}</td><td>${escapeHtml(next)}</td></tr>`).join('')
+              }</tbody></table></div>` : '';
+          dialog.innerHTML = `<form method="dialog">
+            <div class="modal-head"><h2 id="ganttRescheduleTitle">เลื่อนวันที่ตาม Predecessors / Constraint</h2></div>
+            <div style="padding:14px 16px;display:grid;gap:12px">
+              <p style="margin:0">เลือกแผนที่จะเลื่อนวันที่อัตโนมัติตามปฏิทินทำงาน โดยคง Duration ของแต่ละงาน</p>
+              <label>เลื่อนวันที่ใน <select autofocus>${[...options].map(([mode])=>`<option value="${mode}">${ganttPlanLabels[mode]}</option>`).join('')}</select></label>
+              <div style="max-height:42vh;overflow:auto" data-shift-preview></div>
+              ${lagNote}
+              <small>Forecast ที่ยังไม่ได้กำหนดวันจะแสดงวันที่จาก Plan หากเลือกไม่เลื่อน ระบบจะบันทึกเฉพาะรายการที่แก้ไว้${lags.size ? ' พร้อม Lag ที่ปรับ' : ''}</small>
+              <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+                <button class="btn" type="submit" value="cancel" formnovalidate>ยกเลิก</button>
+                <button class="btn" type="submit" value="keep">บันทึกโดยไม่เลื่อน</button>
+                <button class="btn btn-primary" type="submit" value="apply">บันทึกและเลื่อนวันที่</button>
+              </div>
+            </div></form>`;
+          const select = dialog.querySelector('select');
+          const preview = dialog.querySelector('[data-shift-preview]');
+          const applyButton = dialog.querySelector('button[value="apply"]');
+          select.value = options.get(schPlanMode)?.length ? schPlanMode : [...options].find(([,shifts])=>shifts.length)?.[0] || schPlanMode;
+          const updatePreview = ()=>{
+            const shifts = options.get(select.value);
+            applyButton.disabled = !shifts.length;
+            if(!shifts.length){
+              preview.textContent = [...options.values()].some(list=>list.length)
+                ? 'แผนที่เลือกไม่มีวันที่ต้องเลื่อน'
+                : 'วันที่ปัจจุบันสอดคล้องกับ Predecessors แล้ว ไม่มี Activity ที่ต้องเลื่อนวันที่ทั้ง Plan และ Forecast Plan';
+              return;
+            }
+            preview.innerHTML = `<table><thead><tr><th>Activity</th><th>แผน</th><th>Start / Finish เดิม</th><th>Start / Finish ใหม่</th></tr></thead><tbody>${
+              shifts.map(({code,mode,old,next})=>`<tr><td>${escapeHtml(code)}</td><td>${ganttPlanLabels[mode]}</td><td>${escapeHtml(old.start)} → ${escapeHtml(old.end)}</td><td>${escapeHtml(next.start)} → ${escapeHtml(next.end)}</td></tr>`).join('')
+            }</tbody></table>`;
+          };
+          select.addEventListener('change',updatePreview);
+          updatePreview();
+          document.body.append(dialog);
+          return new Promise(resolve=>{
+            dialog.addEventListener('close',()=>{
+              const shifts = dialog.returnValue === 'apply' ? {shifts:options.get(select.value),lags:new Map()}
+                : dialog.returnValue === 'keep' ? {shifts:[],lags} : null;
+              dialog.remove();
+              resolve(shifts);
+            },{once:true});
+            dialog.showModal();
+          });
+        }
+
+        async function saveGanttEdit(row,patch,checkDates){
+          let shifts = [], lags = new Map();
+          const constraintEdit = Object.hasOwn(patch,'constraint_type');
+          if((hasPredecessors || constraintEdit) && checkDates){
+            const draft = data.map(item=>item === row ? {...row,...patch} : item);
+            if(Object.hasOwn(patch,'predecessors')) scheduleTotalFloat(draft);
+            const options = ganttShiftOptions(draft);
+            const dated = list=>list.map(item=>({...item,...effectivePlanDates(item,schPlanMode)}));
+            const lagRows = hasPredecessors ? MsProjectGantt.activityLagAdjustments(dated(data),dated(draft),workCal) : new Map();
+            lags = new Map([...lagRows].map(([code,next])=>[code,{old:draft.find(item=>item.task_code === code).predecessors,next}]));
+            const hasShifts = [...options.values()].some(list=>list.length);
+            if(hasShifts || lags.size || Object.hasOwn(patch,'predecessors') || constraintEdit){
+              const choice = await confirmGanttShifts(options,lags);
+              if(!choice) return null;
+              ({shifts,lags} = choice);
+            }
+          }
+          const patches = new Map([[row.task_code,patch]]);
+          for(const [code,{next}] of lags) patches.set(code,{...patches.get(code),predecessors:next});
+          for(const {code,mode,next} of shifts){
+            const [start,end] = ganttDateFields[mode];
+            patches.set(code,{...patches.get(code),[start]:next.start,[end]:next.end});
+          }
+          const previousFields = [...ganttDateFields.plan,...ganttDateFields.forecast,'predecessors',
+            ...(hasConstraints ? ['constraint_type','constraint_date'] : [])];
+          const changes = data.filter(item=>patches.has(item.task_code)).map(item=>({
+            task_code:item.task_code,
+            previous:Object.fromEntries(previousFields.filter(field=>field !== 'predecessors' || hasPredecessors)
+              .map(field=>[field,item[field] ?? null])),
+            patch:patches.get(item.task_code)
+          }));
+          const root = SUPABASE_URL + '/rest/v1/';
+          const batch = changes.length > 1;
+          const response = await fetch(root + (batch ? 'rpc/apply_project_schedule_date_shifts' : 'project_schedule_activities?task_code=eq.' + encodeURIComponent(row.task_code)),{
+            method:batch ? 'POST' : 'PATCH',
+            headers:{...HEADERS,'Prefer':'return=minimal'},
+            body:JSON.stringify(batch ? {changes} : changes[0].patch)
+          });
+          if(!response.ok){
+            const hint = batch && response.status === 404 ? ' — กรุณารัน SQL project_schedule_date_shifts.sql' + (hasConstraints ? ' และ project_schedule_constraints.sql' : '') + ' ใน Supabase ก่อน'
+              : batch && response.status === 409 ? ' — ข้อมูลถูกแก้ไขแล้ว กรุณาโหลดตารางใหม่ก่อนบันทึก' : '';
+            throw new Error('บันทึกไม่สำเร็จ (' + response.status + ')' + hint);
+          }
+          data.forEach(item=>{ if(patches.has(item.task_code)) Object.assign(item,patches.get(item.task_code)); });
+          return shifts;
+        }
+
+        let savingGanttEdit = false;
         function bindPredecessorDrag(chart, timeline, points, preview, save){
-          const selector = '.gantt-bar[data-code],.gantt-milestone[data-code]';
+          const selector = '.gantt-bar[data-code],.gantt-milestone[data-code],.gantt-link-end[data-code]';
+          const endpointX = (point,end)=> end === 'S' ? point.start : point.finish;
           chart.classList.add('gantt-link-editable');
           chart.addEventListener('pointerdown',event=>{
             const source = event.target.closest(selector);
-            if(!source || event.button !== 0 || !event.isPrimary || savingDraggedPredecessor) return;
+            if(!source || event.button !== 0 || !event.isPrimary || savingGanttEdit) return;
             const from = source.dataset.code;
+            const fromHandle = source.dataset.linkEnd;
+            const fromEnd = fromHandle || 'F';
+            const origin = points.get(from);
             const {clientX,clientY,pointerId} = event;
             const listeners = new AbortController();
             const options = {signal:listeners.signal};
@@ -8765,6 +8952,11 @@
             const targetAt = ev=>{
               const el = document.elementFromPoint(ev.clientX,ev.clientY)?.closest(selector);
               return chart.contains(el) && el.dataset.code !== from ? el : null;
+            };
+            const targetEnd = (el,point,x)=>{
+              if(el.dataset.linkEnd) return el.dataset.linkEnd;
+              if(!fromHandle) return 'S';
+              return x < (point.start + point.finish)/2 ? 'S' : 'F';
             };
             const cleanup = ()=>{
               listeners.abort();
@@ -8784,19 +8976,24 @@
                 target = next;
                 target?.classList.add('gantt-link-target');
               }
-              const origin = points.get(from);
               const rect = timeline.getBoundingClientRect();
-              preview.setAttribute('x1',origin.finish);
+              const x = ev.clientX - rect.left;
+              const destination = target && points.get(target.dataset.code);
+              preview.setAttribute('x1',endpointX(origin,fromEnd));
               preview.setAttribute('y1',origin.y);
-              preview.setAttribute('x2',ev.clientX - rect.left);
-              preview.setAttribute('y2',ev.clientY - rect.top);
+              preview.setAttribute('x2',destination ? endpointX(destination,targetEnd(target,destination,x)) : x);
+              preview.setAttribute('y2',destination ? destination.y : ev.clientY - rect.top);
               preview.style.display = '';
             },options);
             document.addEventListener('pointerup',ev=>{
               if(ev.pointerId !== pointerId) return;
-              const to = moved ? targetAt(ev)?.dataset.code : null;
+              const drop = moved && chart.isConnected ? targetAt(ev) : null;
               cleanup();
-              if(to) save(from,to);
+              if(drop){
+                const to = drop.dataset.code;
+                const toEnd = targetEnd(drop,points.get(to),ev.clientX - timeline.getBoundingClientRect().left);
+                save(from,to,fromEnd + toEnd);
+              }
             },options);
             document.addEventListener('pointercancel',ev=>{ if(ev.pointerId === pointerId) cleanup(); },options);
             window.addEventListener('blur',cleanup,options);
@@ -8805,6 +9002,7 @@
         }
 
         function renderGantt(){
+          refreshScheduleRange();
           const pxPerDay = ZOOM_LEVELS[schZoom];
           const timelineWidth = Math.max(600, Math.round(totalDays * pxPerDay));
           const qMatchedViaSub = new Set();
@@ -8853,7 +9051,7 @@
             try{
               floatByCode = scheduleTotalFloat(data);
               cpmNote.textContent = 'Total Float (วันทำงาน) ใช้ Duration จากแผนที่เลือกและ Predecessors ทั้งโครงการ โดยไม่เลื่อนวันที่ในตาราง' +
-                (!viewOnlyModeActive ? ' · ลากแท่งงานก่อนหน้าไปวางบนแท่งงานถัดไปเพื่อเชื่อม FS' : '');
+                (!viewOnlyModeActive ? ' · ลากจุด Start (ซ้าย) หรือ Finish (ขวา) เพื่อเชื่อม FS / SS / FF / SF เมื่อแก้ลิงก์หรือวันที่แล้วต้องเลื่อนงาน ระบบจะให้เลือกแผนก่อนบันทึก' : '');
             }catch(error){
               cpmNote.textContent = 'คำนวณ Float ไม่สำเร็จ: ' + error.message;
             }
@@ -8963,7 +9161,7 @@
             const hasSub = subRows.length > 0;
             const rollup = hasSub ? rollupPoc(subRows) : null;
             const pct = Math.max(0, Math.min(100, rollup===null ? Number(r.progress_pct)||0 : Math.round(rollup*100)/100));
-            const titleAttr = escapeHtml(r.task_code + ' — ' + r.task_name + ' (' + areaLabel(r.area) + ')\n' + r.status_code + '\n' + (planDates.start || r.start_date || '?') + ' → ' + (planDates.end || r.end_date || '?') + '\nดับเบิลคลิกเพื่อแก้ไข Activity' + (canDragPredecessor ? '\nลากจากงานก่อนหน้าไปยังงานถัดไป (FS)' : ''));
+            const titleAttr = escapeHtml(r.task_code + ' — ' + r.task_name + ' (' + areaLabel(r.area) + ')\n' + r.status_code + '\n' + (planDates.start || r.start_date || '?') + ' → ' + (planDates.end || r.end_date || '?') + '\nดับเบิลคลิกเพื่อแก้ไข Activity' + (canDragPredecessor ? '\nลากตัวแท่งไปตัวแท่งเพื่อเชื่อม FS หรือใช้จุด Start / Finish เพื่อเลือกชนิดลิงก์' : ''));
             const canManageSub = !r.is_milestone;
             const subExpanded = canManageSub && schExpandedSub.has(r.task_code);
             const duration = planDates.start && planDates.end ? workDaysBetween(planDates.start, planDates.end) : '';
@@ -9005,8 +9203,8 @@
                 bar = segs.map(([x,w,c])=>`<div class="gantt-bar" data-code="${escapeHtml(r.task_code)}" style="left:${x}px;width:${w}px;background:${c};" title="${titleAttr}"></div>`).join('') + barNameHtml(sx);
               }
             }
-            dataRowsHtml += `<div class="gantt-label task" style="height:${TASK_ROW_H}px;">
-              <div class="code-line" title="${titleAttr}">${canManageSub?`<button class="gantt-sub-toggle" data-code="${escapeHtml(r.task_code)}" title="ดู/แก้ไข/เพิ่ม Sub Activities${hasSub?' ('+subRows.length+')':''}">${subExpanded?'▾':'▸'}</button>`:''}${escapeHtml(r.task_code)}${hasSub?` <span class="sub-badge">(${subRows.length})</span>`:''}<button class="gantt-task-del-btn" data-code="${escapeHtml(r.task_code)}" data-name="${escapeHtml(r.task_name)}" title="ลบ Activity นี้ออกจากตารางงาน">🗑</button></div>
+            dataRowsHtml += `<div class="gantt-label task" data-code="${escapeHtml(r.task_code)}" style="height:${TASK_ROW_H}px;">
+              <div class="code-line" title="${titleAttr}">${canManageSub?`<button class="gantt-sub-toggle" data-code="${escapeHtml(r.task_code)}" title="ดู/แก้ไข/เพิ่ม Sub Activities${hasSub?' ('+subRows.length+')':''}">${subExpanded?'▾':'▸'}</button>`:''}${escapeHtml(r.task_code)}${constraintLabel(r) ? ` <span class="gantt-constraint" title="Constraint: ${escapeHtml(constraintLabel(r))} — ดับเบิลคลิกเพื่อแก้ไข">📌</span>` : ''}${hasSub?` <span class="sub-badge">(${subRows.length})</span>`:''}<button class="gantt-task-del-btn" data-code="${escapeHtml(r.task_code)}" data-name="${escapeHtml(r.task_name)}" title="ลบ Activity นี้ออกจากตารางงาน">🗑</button></div>
               <div class="name-line">
                 <div class="gantt-task-name">
                   ${resourceTaskCodes.has(String(r.task_code ?? '').trim()) ? resourceBadgeHtml(r.task_code) : ''}
@@ -9019,7 +9217,6 @@
                 <input type="number" class="gantt-progress-input" min="0" max="100" step="0.01" value="${pct}" data-code="${escapeHtml(r.task_code)}" title="${hasSub?'คำนวณจาก Sub Activities':'% ความคืบหน้า (ใส่ทศนิยมได้)'}" ${hasSub?'disabled':''}>
                 <input type="text" class="gantt-predecessors" aria-label="Predecessors: ${escapeHtml(r.task_code)}" value="${escapeHtml(r.predecessors ?? '')}" title="${predecessorHint}" ${!hasPredecessors || viewOnlyModeActive ? 'readonly' : ''}>
                 <span class="gantt-float" title="Total Float (วันทำงาน)">${floatByCode.get(r.task_code) ?? '—'}</span>
-                <button class="gantt-save-btn" data-code="${escapeHtml(r.task_code)}" title="บันทึก Start, Finish, Duration, Weight Factor และ % ความคืบหน้า">💾</button>
               </div>
             </div>`;
             let progressLineSvg = '';
@@ -9033,7 +9230,17 @@
                 <circle cx="${px}" cy="${rowMid}" r="3" fill="#DC2626"/>
               </svg>`;
             }
-            timelineRowsHtml += `<div class="gantt-row" style="height:${TASK_ROW_H}px;width:${timelineWidth}px;">${bar}${todaySegHtml}${progressLineSvg}</div>`;
+            const point = dependencyPoints.get(r.task_code);
+            let linkEnds = '';
+            if(canDragPredecessor && point){
+              const code = escapeHtml(r.task_code);
+              const startLeft = Math.max(0,point.start - 10);
+              const finishLeft = Math.max(startLeft + 10,point.finish);
+              const edgeTop = point.start < 10 ? 'top:30px;' : '';
+              linkEnds = `<span class="gantt-link-end" data-code="${code}" data-link-end="S" style="left:${startLeft}px;${edgeTop}" title="Start — ลากเพื่อเชื่อม Activity"></span>`
+                + `<span class="gantt-link-end" data-code="${code}" data-link-end="F" style="left:${finishLeft}px;${edgeTop}" title="Finish — ลากเพื่อเชื่อม Activity"></span>`;
+            }
+            timelineRowsHtml += `<div class="gantt-row" style="height:${TASK_ROW_H}px;width:${timelineWidth}px;">${bar}${todaySegHtml}${progressLineSvg}${linkEnds}</div>`;
             curY += TASK_ROW_H;
             if(subExpanded){
               const height = subPanelHeight(subRows.length);
@@ -9132,45 +9339,45 @@
           if(canDragPredecessor){
             const timeline = chartScroll.querySelector('.gantt-timeline');
             const dependencyLayer = timeline.querySelector('.gantt-dependencies');
-            bindPredecessorDrag(chartScroll,timeline,dependencyPoints,dependencyLayer.querySelector('line'),async(from,to)=>{
+            bindPredecessorDrag(chartScroll,timeline,dependencyPoints,dependencyLayer.querySelector('line'),async(from,to,type)=>{
               const row = data.find(item=>item.task_code === to);
-              const saveButton = Array.from(split.querySelectorAll('.gantt-save-btn')).find(button=>button.dataset.code === to);
-              if(!row || !saveButton){ showToast('ไม่พบ Activity ที่จะเชื่อม',true); return; }
-              if(saveButton.disabled || savingDraggedPredecessor) return;
-              const input = saveButton.closest('.gantt-label').querySelector('.gantt-predecessors');
+              const rowLabel = Array.from(split.querySelectorAll('.gantt-label.task')).find(label=>label.dataset.code === to);
+              if(!row || !rowLabel){ showToast('ไม่พบ Activity ที่จะเชื่อม',true); return; }
+              if(savingGanttEdit) return;
+              const input = rowLabel.querySelector('.gantt-predecessors');
               const old = row.predecessors || '';
               if(input.value.trim() !== old.trim()){
-                showToast('กรุณาบันทึก Predecessors ที่แก้ไว้ก่อนลากเชื่อม',true); return;
+                showToast('กรุณารอให้ Predecessors ที่แก้ไว้บันทึกก่อนลากเชื่อม',true); return;
               }
               try{
                 if(/[,:]/.test(from) || from !== from.trim()) throw new Error('Activity ID นี้ใช้กับ Predecessors ไม่ได้: ' + from);
                 if(MsProjectGantt.activityPredecessors(old).some(link=>link.code === from)){
                   showToast(`${from} เป็น Predecessor ของ ${to} อยู่แล้ว`); return;
                 }
-                const predecessors = old ? `${old}, ${from}:FS` : `${from}:FS`;
-                const nextFloat = scheduleTotalFloat(data.map(item=>item === row ? {...row,predecessors} : item));
-                savingDraggedPredecessor = true;
-                saveButton.disabled = input.readOnly = true;
-                const response = await fetch(SUPABASE_URL + '/rest/v1/project_schedule_activities?task_code=eq.' + encodeURIComponent(to),{
-                  method:'PATCH', headers:{...HEADERS,'Prefer':'return=minimal'}, body:JSON.stringify({predecessors})
-                });
-                if(!response.ok) throw new Error('บันทึกไม่สำเร็จ (' + response.status + ')');
-                row.predecessors = predecessors;
-                if(split.isConnected){
-                  input.value = predecessors;
-                  floatByCode = nextFloat;
+                const predecessors = old ? `${old}, ${from}:${type}` : `${from}:${type}`;
+                savingGanttEdit = true;
+                input.readOnly = true;
+                const shifts = await saveGanttEdit(row,{predecessors},true);
+                if(!shifts) return;
+                if(shifts.length && cpmNote.isConnected && schViewMode === 'gantt'){
+                  renderGantt();
+                }else if(split.isConnected){
+                  floatByCode = scheduleTotalFloat(data);
                   dependencyLayer.querySelector('g').innerHTML = dependencyArrows();
-                  split.querySelectorAll('.gantt-save-btn').forEach(button=>{
-                    button.closest('.gantt-label').querySelector('.gantt-float').textContent = floatByCode.get(button.dataset.code) ?? '—';
+                  split.querySelectorAll('.gantt-label.task').forEach(label=>{
+                    const item = data.find(activity=>activity.task_code === label.dataset.code);
+                    const predecessorInput = label.querySelector('.gantt-predecessors');
+                    if(item && predecessorInput) predecessorInput.value = item.predecessors || '';
+                    label.querySelector('.gantt-float').textContent = floatByCode.get(label.dataset.code) ?? '—';
                   });
                 }else if(cpmNote.isConnected && schViewMode === 'gantt'){
                   renderGantt();
                 }
-                showToast(`เชื่อม ${from} → ${to} (FS) แล้ว`);
+                showToast(`เชื่อม ${from} → ${to} (${type}) แล้ว`);
               }catch(error){
                 showToast('เชื่อม Predecessor ไม่สำเร็จ: ' + error.message,true);
               }finally{
-                savingDraggedPredecessor = saveButton.disabled = input.readOnly = false;
+                savingGanttEdit = input.readOnly = false;
               }
             });
           }
@@ -9272,10 +9479,59 @@
             });
           });
 
-          document.querySelectorAll('#schGanttHost .gantt-save-btn').forEach(btn=>{
-            btn.addEventListener('click', async ()=>{
-              const code = btn.dataset.code;
-              const label = btn.closest('.gantt-label.task');
+          const autoSaveTimers = new Map();
+          let renderAfterEditQueued = false;
+          const ganttHost = document.getElementById('schGanttHost');
+          // รอให้ผู้ใช้ออกจากช่องที่กำลังพิมพ์ก่อนค่อย render ใหม่ ไม่งั้นค่าที่ยังพิมพ์ค้างจะหาย
+          function renderGanttAfterEdit(){
+            if(renderAfterEditQueued) return;
+            renderAfterEditQueued = true;
+            const attempt = ()=>{
+              if(!ganttHost.isConnected){ renderAfterEditQueued = false; return; }
+              const active = document.activeElement;
+              if(ganttHost.contains(active) && active.matches('input,textarea,select')){
+                active.addEventListener('blur',()=>setTimeout(attempt,0),{once:true});
+                return;
+              }
+              if(autoSaveTimers.size || savingGanttEdit || document.querySelector('dialog[open]')){ setTimeout(attempt,300); return; }
+              renderAfterEditQueued = false;
+              renderGantt();
+            };
+            setTimeout(attempt,500);
+          }
+          function scheduleAutoSave(label){
+            clearTimeout(autoSaveTimers.get(label));
+            autoSaveTimers.set(label,setTimeout(function run(){
+              if(savingGanttEdit){ autoSaveTimers.set(label,setTimeout(run,300)); return; }
+              const active = document.activeElement;
+              // ยังพิมพ์อยู่ในช่องอื่นของแถวเดียวกัน: รอออกจากช่องก่อน จะได้ไม่บันทึกข้อความที่ยังพิมพ์ไม่เสร็จ
+              if(label.contains(active) && active.matches('input')){
+                active.addEventListener('blur',()=>{
+                  if(!autoSaveTimers.has(label)) return;
+                  clearTimeout(autoSaveTimers.get(label));
+                  autoSaveTimers.set(label,setTimeout(run,0));
+                },{once:true});
+                return;
+              }
+              autoSaveTimers.delete(label);
+              saveTaskRow(label);
+            },600));
+          }
+          document.querySelectorAll('#schGanttHost .gantt-label.task').forEach(label=>{
+            if(viewOnlyModeActive) return;
+            label.querySelector('.name-line').addEventListener('change',event=>{
+              if(event.target.matches('.gantt-date-input,.gantt-duration-input,.gantt-weight-input,.gantt-progress-input,.gantt-predecessors')) scheduleAutoSave(label);
+            });
+          });
+
+          async function saveTaskRow(label){
+              const code = label.dataset.code;
+              if(!label.isConnected) return;
+              const setError = message=>{
+                label.classList.add('gantt-save-error');
+                label.title = message;
+                showToast(code + ': ' + message, true);
+              };
               const input = label.querySelector('.gantt-progress-input');
               const weightInput = label.querySelector('.gantt-weight-input');
               const startInput = label.querySelector('.gantt-start-input');
@@ -9283,7 +9539,8 @@
               const startDate = startInput.value;
               const finishDate = finishInput.value;
               if(!startDate || !finishDate || finishDate < startDate){
-                alert('กรุณาระบุ Start และ Finish โดย Finish ต้องไม่น้อยกว่า Start'); return;
+                setError('กรุณาระบุ Start และ Finish โดย Finish ต้องไม่น้อยกว่า Start — ยังไม่ได้บันทึก');
+                return;
               }
               const subRows = subActByTask.get(code) || [];
               const rollup = subRows.length ? rollupPoc(subRows) : null;
@@ -9295,43 +9552,35 @@
               weightInput.value = wf;
               const newStatus = val <= 0 ? 'Not Started' : (val >= 100 ? 'Completed' : 'In Progress');
               const row = data.find(x=>x.task_code===code);
-              if(!row){ alert('ไม่พบ Activity ที่ต้องการแก้ไข: ' + code); return; }
+              if(!row){ setError('ไม่พบ Activity ที่ต้องการแก้ไข'); return; }
               const predecessors = label.querySelector('.gantt-predecessors').value.trim();
               const changedPredecessors = hasPredecessors && predecessors !== (row.predecessors ?? '');
-              if(changedPredecessors && savingDraggedPredecessor){
-                showToast('กำลังบันทึกลิงก์ Predecessor กรุณาลองอีกครั้ง',true); return;
-              }
-              const planPatch = schPlanMode === 'forecast'
-                ? {forecast_start_date:startDate,forecast_end_date:finishDate}
-                : {start_date:startDate,end_date:finishDate};
-              const origText = btn.textContent;
-              btn.disabled = true; btn.textContent = '…';
+              if(viewOnlyModeActive) return;
+              if(savingGanttEdit){ scheduleAutoSave(label); return; }
+              label.classList.remove('gantt-save-error');
+              label.removeAttribute('title');
+              const previous = effectivePlanDates(row);
+              const changedDates = startDate !== previous.start || finishDate !== previous.end;
+              if(!changedDates && !changedPredecessors && val === Number(row.progress_pct || 0) && wf === normalizeActivityWeight(row.weight_factor)) return;
+              const [startField,finishField] = ganttDateFields[schPlanMode];
+              const patch = {
+                progress_pct:val,status_code:newStatus,weight_factor:wf,
+                ...(changedDates ? {[startField]:startDate,[finishField]:finishDate} : {}),
+                ...(changedPredecessors ? {predecessors:predecessors || null} : {})
+              };
+              label.classList.add('gantt-saving');
+              savingGanttEdit = true;
               try{
-                if(changedPredecessors){
-                  scheduleTotalFloat(data.map(item=>item === row ? {...row, ...planPatch, predecessors} : item));
-                }
-                const res = await fetch(SUPABASE_URL + '/rest/v1/project_schedule_activities?task_code=eq.' + encodeURIComponent(code), {
-                  method:'PATCH', headers: { ...HEADERS, 'Prefer':'return=minimal' },
-                  body: JSON.stringify({
-                    progress_pct: val,status_code:newStatus,weight_factor:wf,
-                    ...planPatch,
-                    ...(changedPredecessors ? {predecessors:predecessors || null} : {})
-                  })
-                });
-                if(!res.ok) throw new Error('บันทึกไม่สำเร็จ (' + res.status + ')');
-                Object.assign(row,planPatch,{progress_pct:val,status_code:newStatus,weight_factor:wf});
-                if(changedPredecessors) row.predecessors = predecessors || null;
-                if(schPlanMode !== 'forecast') row.is_milestone = false;
-                btn.textContent = '✅';
-                setTimeout(()=>renderGantt(), 500);
+                await saveGanttEdit(row,patch,changedDates || changedPredecessors);
+                // render ใหม่ทุกกรณี รวมถึงกดยกเลิกในหน้าต่างเลื่อนวัน เพื่อคืนค่าที่แสดงให้ตรงกับข้อมูลที่บันทึกไว้
+                renderGanttAfterEdit();
               }catch(e){
-                btn.textContent = '⚠️';
-                alert('บันทึกไม่สำเร็จ: ' + e.message);
-                btn.disabled = false;
-                setTimeout(()=>{ btn.textContent = origText; }, 1500);
+                setError('บันทึกไม่สำเร็จ: ' + e.message + ' — แก้ค่าในแถวอีกครั้งเพื่อลองใหม่');
+              }finally{
+                label.classList.remove('gantt-saving');
+                savingGanttEdit = false;
               }
-            });
-          });
+          }
 
           document.querySelectorAll('#schGanttHost .gantt-task-del-btn').forEach(btn=>{
             btn.addEventListener('click', async (e)=>{
@@ -9647,7 +9896,7 @@
               .print-sheet .gantt-data-scroll{flex:0 0 auto;width:auto !important;}
               .print-sheet .gantt-chart-scroll{flex:0 0 auto;border-left:1px solid var(--border);}
               .print-sheet .gantt-header-label,.print-sheet .gantt-header-timeline{position:relative !important;}
-              .print-sheet .gantt-col-resizer,.print-sheet .gantt-save-btn,.print-sheet .gantt-task-del-btn,.print-sheet .gantt-sub-toggle,
+              .print-sheet .gantt-col-resizer,.print-sheet .gantt-task-del-btn,.print-sheet .gantt-sub-toggle,
               .print-sheet .sa-actions,.print-sheet .sa-footer button{display:none !important;}
               .print-sheet input{border:none !important;background:transparent !important;box-shadow:none !important;}
               .print-sheet .gantt-label,.print-sheet .gantt-row{break-inside:avoid;}
@@ -13956,7 +14205,7 @@
     return `<button class="nav-btn ${m.id===activeModule.id?'active':''}" data-id="${m.id}" title="${escapeHtml(m.label)}"><span class="ic">${m.icon}</span><span class="lbl">${escapeHtml(m.label)}</span></button>`;
   }
   function renderModuleRow(){
-    const underDevelopmentIds = new Set(['progress_data_table', 'engdoc_status', 'msp_scurve']);
+    const underDevelopmentIds = new Set(['engdoc_status', 'msp_scurve']);
     const dashboards = allDashboards();
     const dashboardNavItems = dashboards.filter(m=>!underDevelopmentIds.has(m.id));
     const scheduleIndex = dashboardNavItems.findIndex(m=>m.id==='dash_schedule');
@@ -13966,7 +14215,9 @@
       dashboardNavItems.splice(resourceIndex < scheduleIndex ? resourceIndex + 1 : resourceIndex,0,scheduleItem);
     }
     $('#navReports').innerHTML = MODULES.map(navBtnHtml).join('') + CUSTOM_REPORTS.map(navBtnHtml).join('');
-    $('#navDatabase').innerHTML = DATABASE_REPORTS.filter(m=>!underDevelopmentIds.has(m.id)).map(navBtnHtml).join('');
+    const pivotProjectIds = ['msp_gantt', 'msp_scurve_v2'];
+    $('#navDatabase').innerHTML = DATABASE_REPORTS.filter(m=>!underDevelopmentIds.has(m.id) && !pivotProjectIds.includes(m.id)).map(navBtnHtml).join('');
+    $('#navPivotProject').innerHTML = pivotProjectIds.map(id=>DATABASE_REPORTS.find(m=>m.id===id)).filter(Boolean).map(navBtnHtml).join('');
     $('#navDashboards').innerHTML = dashboardNavItems.map(navBtnHtml).join('');
     $('#navUnderDevelopment').innerHTML = dashboards.concat(DATABASE_REPORTS).filter(m=>underDevelopmentIds.has(m.id)).map(navBtnHtml).join('');
     $$('.nav-btn').forEach(btn => btn.addEventListener('click', ()=>{

@@ -9280,12 +9280,18 @@
               return links.flatMap(link=>{
                 const from = dependencyPoints.get(data[link.uid-1].task_code);
                 if(!from) return [];
-                const x1 = link.type[0] === 'F' ? from.finish : from.start;
+                const fromFinish = link.type[0] === 'F';
+                const x1 = fromFinish ? from.finish : from.start;
                 const atStart = link.type[1] === 'S';
                 const x2 = atStart ? to.start : to.finish;
+                const exitX = x1 + (fromFinish ? 8 : -8);
                 const approach = x2 + (atStart ? -8 : 8);
-                const middleY = (from.y + to.y)/2;
-                return `<path class="gantt-dependency" d="M${x1} ${from.y} V${middleY} H${approach} V${to.y} H${x2}" marker-end="url(#schDependencyArrow)"/>`;
+                // วิ่งแนวนอนบนแถวของงานก่อนหน้าเอง แล้วลงแนวตั้งข้างงานถัดไป เส้นจากต่างแถวจึงไม่ทับกัน
+                const forward = fromFinish ? approach >= exitX : approach <= exitX;
+                const d = forward
+                  ? `M${x1} ${from.y} H${approach} V${to.y} H${x2}`
+                  : `M${x1} ${from.y} H${exitX} V${to.y + (to.y >= from.y ? -1 : 1)*TASK_ROW_H/2} H${approach} V${to.y} H${x2}`;
+                return `<path class="gantt-dependency" d="${d}" marker-end="url(#schDependencyArrow)"/>`;
               });
             }).join('');
           }

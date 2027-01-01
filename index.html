@@ -1291,7 +1291,7 @@
       .view-only-mode .gantt-io-btn-add, .view-only-mode .upload-btn, .view-only-mode .copy-prev-btn,
       .view-only-mode .ed2-import,
       .view-only-mode #schImportBtn, .view-only-mode #schReplaceImportBtn,
-      .view-only-mode #schAddTaskBtn,
+      .view-only-mode #schAddTaskBtn, .view-only-mode #schUndoBtn, .view-only-mode #schRedoBtn,
       .view-only-mode #schWbsWeightBtn, .view-only-mode #schPhaseWeightBtn, .view-only-mode #schManDayWeightBtn, .view-only-mode #scurveManualBtn, .view-only-mode #scurvePhaseManualBtn,
       .view-only-mode #btnAddKpiCategory, .view-only-mode #btnEditPlan, .view-only-mode #btnEditThis,
       .view-only-mode .rm-row, .view-only-mode .wbsw-del, .view-only-mode .phw-del, .view-only-mode .scmp-del,
@@ -6576,6 +6576,8 @@
               <span class="gantt-legend-hint" title="กรอก Weight Factor (สีม่วง) + % ความคืบหน้า แล้วกด 💾 เพื่อบันทึก — ระบบจะอัปเดตสถานะให้อัตโนมัติ (0% = Not Started, 1-99% = In Progress, 100% = Completed) และใช้ Weight Factor ถ่วงน้ำหนัก %Progress ของกลุ่ม/โปรเจกต์">ℹ️ กรอก <b style="color:#5B21B6;">Weight Factor</b> + % แล้วกด 💾</span>
             </div>
             <div class="gantt-io-row">
+              <button class="gantt-io-btn" id="schUndoBtn" type="button" disabled title="ย้อนกลับ (Ctrl+Z)">↶ Undo</button>
+              <button class="gantt-io-btn" id="schRedoBtn" type="button" disabled title="ทำซ้ำ (Ctrl+Y)">↷ Redo</button>
               <button class="gantt-io-btn" id="schViewToggleBtn" type="button" title="เปิดตารางเพื่อแก้ไขรายละเอียด Activities">✏️ Edit activities</button>
               <button class="gantt-io-btn" id="schScurveToggleBtn" type="button" aria-controls="schGanttHost" title="แสดงกราฟ S-Curve เทียบแผน (Planned) กับความคืบหน้าจริง (Actual) ตามตัวกรองปัจจุบัน">📈 S-Curve</button>
               <button class="gantt-io-btn" id="schLookAheadBtn" type="button" aria-controls="schGanttHost" aria-pressed="false" title="แสดง Gantt เฉพาะงานที่ผ่านมาแล้วยังไม่ 100% และงานที่จะเกิดขึ้นใน 2 สัปดาห์ข้างหน้า (ตัดรอบสัปดาห์ทุกวันจันทร์)">🗓️ 2 Week Look Ahead</button>
@@ -6859,6 +6861,7 @@
               }
             });
             if(schExpandedSub.has(oldCode)){ schExpandedSub.delete(oldCode); schExpandedSub.add(newCode); }
+            clearGanttHistory();
           }
           return row;
         }
@@ -6883,6 +6886,7 @@
           }
           schExpandedSub.delete(code);
           schCollapsed.delete(code);
+          clearGanttHistory();
           return true;
         }
 
@@ -8909,6 +8913,19 @@
             const [start,end] = ganttDateFields[mode];
             patches.set(code,{...patches.get(code),[start]:next.start,[end]:next.end});
           }
+          const entry = [...patches].map(([code,after])=>{
+            const item = data.find(x=>x.task_code === code);
+            return {code,before:Object.fromEntries(Object.keys(after).map(field=>[field,item?.[field] ?? null])),after};
+          });
+          await writeGanttPatches(patches);
+          ganttHistory.undo.push(entry);
+          if(ganttHistory.undo.length > 50) ganttHistory.undo.shift();
+          ganttHistory.redo.length = 0;
+          updateGanttHistoryButtons();
+          return shifts;
+        }
+
+        async function writeGanttPatches(patches){
           const previousFields = [...ganttDateFields.plan,...ganttDateFields.forecast,'predecessors',
             ...(hasConstraints ? ['constraint_type','constraint_date'] : [])];
           const changes = data.filter(item=>patches.has(item.task_code)).map(item=>({
@@ -8917,9 +8934,10 @@
               .map(field=>[field,item[field] ?? null])),
             patch:patches.get(item.task_code)
           }));
+          if(changes.length !== patches.size) throw new Error('ไม่พบ Activity บางรายการ กรุณาโหลดตารางใหม่');
           const root = SUPABASE_URL + '/rest/v1/';
           const batch = changes.length > 1;
-          const response = await fetch(root + (batch ? 'rpc/apply_project_schedule_date_shifts' : 'project_schedule_activities?task_code=eq.' + encodeURIComponent(row.task_code)),{
+          const response = await fetch(root + (batch ? 'rpc/apply_project_schedule_date_shifts' : 'project_schedule_activities?task_code=eq.' + encodeURIComponent(changes[0].task_code)),{
             method:batch ? 'POST' : 'PATCH',
             headers:{...HEADERS,'Prefer':'return=minimal'},
             body:JSON.stringify(batch ? {changes} : changes[0].patch)
@@ -8930,7 +8948,46 @@
             throw new Error('บันทึกไม่สำเร็จ (' + response.status + ')' + hint);
           }
           data.forEach(item=>{ if(patches.has(item.task_code)) Object.assign(item,patches.get(item.task_code)); });
-          return shifts;
+        }
+
+        // Undo/Redo สำหรับการแก้ใน Gantt (วันที่, Duration, Weight, %Progress, Predecessors, Constraint)
+        const ganttHistory = {undo:[],redo:[]};
+        function clearGanttHistory(){
+          ganttHistory.undo.length = ganttHistory.redo.length = 0;
+          updateGanttHistoryButtons();
+        }
+        function ganttHistoryLabel(entry){
+          return entry[0].code + (entry.length > 1 ? ' และอีก ' + (entry.length - 1) + ' Activity' : '');
+        }
+        function updateGanttHistoryButtons(){
+          const undoBtn = document.getElementById('schUndoBtn');
+          const redoBtn = document.getElementById('schRedoBtn');
+          if(!undoBtn || !redoBtn) return;
+          const lastUndo = ganttHistory.undo.at(-1), lastRedo = ganttHistory.redo.at(-1);
+          undoBtn.disabled = !lastUndo;
+          redoBtn.disabled = !lastRedo;
+          undoBtn.title = 'ย้อนกลับ (Ctrl+Z)' + (lastUndo ? ' — ' + ganttHistoryLabel(lastUndo) : '');
+          redoBtn.title = 'ทำซ้ำ (Ctrl+Y)' + (lastRedo ? ' — ' + ganttHistoryLabel(lastRedo) : '');
+        }
+        async function stepGanttHistory(direction){
+          const from = ganttHistory[direction], to = ganttHistory[direction === 'undo' ? 'redo' : 'undo'];
+          if(!from.length || viewOnlyModeActive) return;
+          if(savingGanttEdit || document.querySelector('#schGanttHost .gantt-saving')){ showToast('กำลังบันทึก กรุณารอสักครู่',true); return; }
+          const entry = from.at(-1);
+          const key = direction === 'undo' ? 'before' : 'after';
+          savingGanttEdit = true;
+          try{
+            await writeGanttPatches(new Map(entry.map(change=>[change.code,change[key]])));
+            from.pop();
+            to.push(entry);
+            showToast((direction === 'undo' ? 'ย้อนกลับ: ' : 'ทำซ้ำ: ') + ganttHistoryLabel(entry));
+          }catch(e){
+            showToast((direction === 'undo' ? 'ย้อนกลับ' : 'ทำซ้ำ') + 'ไม่สำเร็จ: ' + e.message,true);
+          }finally{
+            savingGanttEdit = false;
+            updateGanttHistoryButtons();
+          }
+          renderGantt();
         }
 
         let savingGanttEdit = false;
@@ -9988,6 +10045,24 @@
           finally{ button.disabled = false; button.textContent = '💾 อัพเดท Progress'; }
         });
         document.getElementById('schAddTaskBtn').addEventListener('click', ()=> openAddTaskModal());
+        document.getElementById('schUndoBtn').addEventListener('click', ()=> stepGanttHistory('undo'));
+        document.getElementById('schRedoBtn').addEventListener('click', ()=> stepGanttHistory('redo'));
+        if(!window.schHistoryKeysBound){
+          window.schHistoryKeysBound = true;
+          document.addEventListener('keydown', event=>{
+            if(!(event.ctrlKey || event.metaKey) || event.altKey) return;
+            const key = event.key.toLowerCase();
+            const direction = key === 'z' ? (event.shiftKey ? 'redo' : 'undo') : (key === 'y' && !event.shiftKey ? 'redo' : null);
+            if(!direction) return;
+            const target = event.target;
+            // ปล่อยให้ช่องกรอกข้อความใช้ Undo ของ browser เอง
+            if(target.closest?.('input,textarea,select,[contenteditable="true"]') || document.querySelector('dialog[open]')) return;
+            const btn = document.getElementById(direction === 'undo' ? 'schUndoBtn' : 'schRedoBtn');
+            if(!btn || !btn.offsetParent) return;
+            event.preventDefault();
+            if(!btn.disabled) btn.click();
+          });
+        }
         document.getElementById('schWbsWeightBtn').addEventListener('click', ()=> openWbsWeightsModal());
         document.getElementById('schPhaseWeightBtn').addEventListener('click', ()=> openPhaseWeightsModal());
         document.getElementById('schManDayWeightBtn').addEventListener('click', ()=> openManDayWeightsModal());

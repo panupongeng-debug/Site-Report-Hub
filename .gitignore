@@ -2,4 +2,8 @@
 /supabase
 !/supabase/
 /supabase/*
+/tests
 /AWS
+!/AWS/project_schedule_predecessors.sql
+!/AWS/project_schedule_date_shifts.sql
+!/AWS/project_schedule_constraints.sql
